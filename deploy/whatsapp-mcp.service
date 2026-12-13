@@ -1,0 +1,24 @@
+[Unit]
+Description=WhatsApp Remote MCP Server & Contact Intelligence CRM
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=whatsapp
+WorkingDirectory=/opt/whatsapp-mcp
+Environment=NODE_ENV=production
+Environment=PORT=8080
+Environment=HOST=0.0.0.0
+Environment=STORAGE_DIR=/var/lib/whatsapp-mcp
+Environment=PUBLIC_URL=https://your-domain.example.com
+# Uncomment to protect all MCP, CRM UI, and media endpoints:
+# Environment=API_KEY=replace-with-long-random-secret
+ExecStart=/usr/bin/node /opt/whatsapp-mcp/dist/index.js
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

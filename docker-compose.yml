@@ -1,0 +1,21 @@
+services:
+  whatsapp-mcp:
+    build: .
+    container_name: whatsapp-mcp
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: 8080
+      HOST: 0.0.0.0
+      STORAGE_DIR: /data
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      API_KEY: ${API_KEY:-}
+      OWNER_NAMES: ${OWNER_NAMES:-Me}
+      OWNER_PHONES: ${OWNER_PHONES:-}
+      LOG_LEVEL: ${LOG_LEVEL:-warn}
+    volumes:
+      - ./data:/data

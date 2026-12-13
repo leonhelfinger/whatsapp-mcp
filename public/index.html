@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WhatsApp MCP — Contact Intelligence CRM</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/profiles/styles.css" />
+</head>
+<body>
+  <nav class="rail" aria-label="Filters and Tools">
+    <a href="/profiles" class="brand-mark" title="WhatsApp MCP CRM">WA</a>
+    <div class="rail-group">
+      <button class="rail-btn active" id="nav-all" title="All Contacts &amp; Groups" onclick="setFilter('all', this)">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      </button>
+      <button class="rail-btn" id="nav-dm" title="1-on-1 Contacts" onclick="setFilter('dm', this)">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      </button>
+      <button class="rail-btn" id="nav-group" title="Group Chats" onclick="setFilter('group', this)">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      </button>
+      <button class="rail-btn" id="nav-refresh" title="Needs AI Refresh" onclick="setFilter('refresh', this)">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/></svg>
+        <span class="rail-badge" id="refresh-badge">0</span>
+      </button>
+      <button class="rail-btn" id="nav-hidden" title="Hidden / Ignored Chats" onclick="setFilter('hidden', this)">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+      </button>
+    </div>
+    <div class="rail-spacer"></div>
+    <div class="rail-group">
+      <button class="rail-btn" title="Fix Corrupted Names" onclick="cleanupNames()">
+        <svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+      </button>
+      <button class="rail-btn" title="Backfill Top Chats" onclick="runBackfill()">
+        <svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+      </button>
+      <button class="rail-btn" title="Manage WhatsApp Accounts" onclick="openAccountsModal()">
+        <svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+      </button>
+      <a class="rail-btn" href="/qr" title="WhatsApp QR Pairing">
+        <svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v7h-6"/></svg>
+      </a>
+    </div>
+  </nav>
+
+  <section class="list-col">
+    <div class="list-top">
+      <div class="list-title-row">
+        <h1 id="list-heading">All Contacts</h1>
+        <div class="list-meta-row">
+          <span class="live-pill offline" id="live-pill">&#9675; Connecting</span>
+          <span class="list-count" id="list-count">0</span>
+        </div>
+      </div>
+      <div class="acct-bar">
+        <select id="account-switcher" class="acct-switcher" onchange="onAccountSwitch()">
+          <option value="all">All Accounts</option>
+        </select>
+        <button class="btn btn-glass btn-acct-add" onclick="openAccountsModal()" title="Manage &amp; Add WhatsApp Accounts">+ Accounts</button>
+      </div>
+      <div class="search-wrap">
+        <svg class="search-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="search" class="search-input" type="text" placeholder="Search name, phone, label, topic..." oninput="renderList()" />
+      </div>
+      <div class="cat-pills" id="cat-pills">
+        <button class="cat-pill active" onclick="setCategory('all', this)">All</button>
+      </div>
+    </div>
+    <div class="cards-scroll" id="profile-list"></div>
+  </section>
+
+  <main class="workspace" id="workspace">
+    <div class="empty-state">
+      <h2>Select a contact or group</h2>
+      <p>Pick anyone from your contact list on the left to inspect their closeness score, communication DNA, recent chat transcript, and AI writing guidelines.</p>
+    </div>
+  </main>
+
+  <div class="modal-backdrop" id="merge-modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Merge Duplicate Contact</h3>
+        <button class="btn btn-glass btn-sm" onclick="closeMergeModal()">&#10005;</button>
+      </div>
+      <div class="modal-sub">
+        Select the duplicate profile to merge into <strong id="merge-target-name"></strong>. Combined messages, labels, and charts will stay unified under one profile.
+      </div>
+      <input class="input" id="merge-search" placeholder="Filter contacts to merge..." oninput="renderMergeCandidates()" />
+      <div class="modal-list" id="merge-candidates"></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="accounts-modal">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-head">
+        <div>
+          <h3>WhatsApp Accounts</h3>
+          <div class="modal-subtitle">Connect multiple WhatsApp numbers &mdash; each gets its own live socket and scoped MCP URL.</div>
+        </div>
+        <button class="btn btn-glass btn-sm" onclick="closeAccountsModal()">&#10005;</button>
+      </div>
+      <div class="modal-add-row">
+        <input class="input" id="new-account-label" placeholder="New account label (e.g. Work, Personal 2)..." onkeydown="if(event.key==='Enter')addNewAccount()" />
+        <button class="btn btn-primary nowrap" onclick="addNewAccount()">+ Add &amp; Pair</button>
+      </div>
+      <div id="accounts-list" class="accounts-stack"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast">Saved!</div>
+  <script src="/profiles/app.js"></script>
+</body>
+</html>

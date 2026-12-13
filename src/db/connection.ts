@@ -1,0 +1,233 @@
+import Database from 'better-sqlite3';
+import { ensureDirectories, resolvePaths } from '../config.js';
+
+let dbInstance: Database.Database | null = null;
+let activeDbPath: string | null = null;
+
+export function getDatabase(): Database.Database {
+  const paths = resolvePaths();
+  if (dbInstance && activeDbPath !== paths.dbPath) {
+    closeDatabase();
+  }
+  if (!dbInstance) {
+    ensureDirectories(paths.storageDir);
+    dbInstance = new Database(paths.dbPath);
+    dbInstance.pragma('journal_mode = WAL');
+    dbInstance.pragma('synchronous = NORMAL');
+    activeDbPath = paths.dbPath;
+    initSchema(dbInstance, paths.authDir);
+  }
+  return dbInstance;
+}
+
+export function closeDatabase(): void {
+  if (dbInstance) {
+    try {
+      dbInstance.close();
+    } catch {
+      // Ignore close errors during shutdown
+    }
+    dbInstance = null;
+    activeDbPath = null;
+  }
+}
+
+function initSchema(db: Database.Database, defaultAuthDir: string): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS messages (
+      id TEXT PRIMARY KEY,
+      chat_jid TEXT NOT NULL,
+      sender_jid TEXT NOT NULL,
+      sender_name TEXT,
+      phone_number TEXT,
+      text TEXT,
+      timestamp INTEGER NOT NULL,
+      from_me INTEGER NOT NULL,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      raw_json TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS chats (
+      jid TEXT PRIMARY KEY,
+      name TEXT,
+      phone_number TEXT,
+      last_message_text TEXT,
+      last_active_time INTEGER,
+      unread_count INTEGER DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_messages_chat_jid ON messages(chat_jid);
+    CREATE INDEX IF NOT EXISTS idx_messages_sender_jid ON messages(sender_jid);
+    CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_messages_is_read ON messages(is_read);
+    CREATE INDEX IF NOT EXISTS idx_messages_phone ON messages(phone_number);
+    CREATE INDEX IF NOT EXISTS idx_chats_name ON chats(name);
+
+    CREATE TABLE IF NOT EXISTS contact_profiles (
+      jid TEXT PRIMARY KEY,
+      display_name TEXT,
+      phone_number TEXT,
+      is_group INTEGER NOT NULL DEFAULT 0,
+      core_labels TEXT NOT NULL DEFAULT '[]',
+      custom_tags TEXT NOT NULL DEFAULT '[]',
+      pinned_labels TEXT NOT NULL DEFAULT '[]',
+      relationship TEXT,
+      bio_and_facts TEXT,
+      communication_style TEXT,
+      preferred_languages TEXT,
+      ongoing_topics TEXT NOT NULL DEFAULT '[]',
+      writing_guidelines TEXT,
+      pinned_notes TEXT,
+      sample_replies TEXT NOT NULL DEFAULT '[]',
+      group_context TEXT,
+      style_metrics TEXT,
+      shared_details TEXT NOT NULL DEFAULT '[]',
+      is_hidden INTEGER NOT NULL DEFAULT 0,
+      merged_jids TEXT NOT NULL DEFAULT '[]',
+      last_analyzed_msg_ts INTEGER NOT NULL DEFAULT 0,
+      pending_new_messages INTEGER NOT NULL DEFAULT 0,
+      needs_ai_refresh INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      last_ai_updated_at INTEGER
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_profiles_display_name ON contact_profiles(display_name);
+    CREATE INDEX IF NOT EXISTS idx_profiles_is_group ON contact_profiles(is_group);
+    CREATE INDEX IF NOT EXISTS idx_profiles_needs_refresh ON contact_profiles(needs_ai_refresh);
+    CREATE INDEX IF NOT EXISTS idx_profiles_updated_at ON contact_profiles(updated_at);
+  `);
+
+  const profileCols = (
+    db.prepare('PRAGMA table_info(contact_profiles)').all() as Array<{ name: string }>
+  ).map((c) => c.name);
+
+  if (!profileCols.includes('is_hidden')) {
+    db.exec('ALTER TABLE contact_profiles ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!profileCols.includes('merged_jids')) {
+    db.exec("ALTER TABLE contact_profiles ADD COLUMN merged_jids TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!profileCols.includes('shared_details')) {
+    db.exec("ALTER TABLE contact_profiles ADD COLUMN shared_details TEXT NOT NULL DEFAULT '[]'");
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS whatsapp_accounts (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      auth_dir TEXT NOT NULL,
+      is_primary INTEGER NOT NULL DEFAULT 0,
+      phone_number TEXT,
+      user_name TEXT,
+      user_jid TEXT,
+      created_at INTEGER NOT NULL
+    );
+  `);
+
+  db.prepare(`
+    INSERT OR IGNORE INTO whatsapp_accounts (id, label, auth_dir, is_primary, created_at)
+    VALUES ('default', 'Primary', ?, 1, ?)
+  `).run(defaultAuthDir, Date.now());
+
+  const messageCols = (
+    db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>
+  ).map((c) => c.name);
+  if (!messageCols.includes('account_id')) {
+    db.exec("ALTER TABLE messages ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'");
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_messages_account_id ON messages(account_id)');
+
+  const chatsCols = db.prepare('PRAGMA table_info(chats)').all() as Array<{ name: string; pk: number }>;
+  const chatsHasAccountPk = chatsCols.some((c) => c.name === 'account_id' && c.pk > 0);
+  if (!chatsHasAccountPk) {
+    const hasAccountCol = chatsCols.some((c) => c.name === 'account_id');
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE chats_v2 (
+          account_id TEXT NOT NULL DEFAULT 'default',
+          jid TEXT NOT NULL,
+          name TEXT,
+          phone_number TEXT,
+          last_message_text TEXT,
+          last_active_time INTEGER,
+          unread_count INTEGER DEFAULT 0,
+          PRIMARY KEY (account_id, jid)
+        );
+        INSERT OR IGNORE INTO chats_v2 (account_id, jid, name, phone_number, last_message_text, last_active_time, unread_count)
+        SELECT ${hasAccountCol ? 'account_id' : "'default'"}, jid, name, phone_number, last_message_text, last_active_time, unread_count FROM chats;
+        DROP TABLE chats;
+        ALTER TABLE chats_v2 RENAME TO chats;
+        CREATE INDEX IF NOT EXISTS idx_chats_name ON chats(name);
+        CREATE INDEX IF NOT EXISTS idx_chats_account_id ON chats(account_id);
+      `);
+    })();
+    console.log('[db] Migrated chats table to composite PRIMARY KEY (account_id, jid).');
+  }
+
+  const profCols = db.prepare('PRAGMA table_info(contact_profiles)').all() as Array<{ name: string; pk: number }>;
+  const profHasAccountPk = profCols.some((c) => c.name === 'account_id' && c.pk > 0);
+  if (!profHasAccountPk) {
+    const hasAccountCol = profCols.some((c) => c.name === 'account_id');
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE contact_profiles_v2 (
+          account_id TEXT NOT NULL DEFAULT 'default',
+          jid TEXT NOT NULL,
+          display_name TEXT,
+          phone_number TEXT,
+          is_group INTEGER NOT NULL DEFAULT 0,
+          core_labels TEXT NOT NULL DEFAULT '[]',
+          custom_tags TEXT NOT NULL DEFAULT '[]',
+          pinned_labels TEXT NOT NULL DEFAULT '[]',
+          relationship TEXT,
+          bio_and_facts TEXT,
+          communication_style TEXT,
+          preferred_languages TEXT,
+          ongoing_topics TEXT NOT NULL DEFAULT '[]',
+          writing_guidelines TEXT,
+          pinned_notes TEXT,
+          sample_replies TEXT NOT NULL DEFAULT '[]',
+          group_context TEXT,
+          style_metrics TEXT,
+          shared_details TEXT NOT NULL DEFAULT '[]',
+          is_hidden INTEGER NOT NULL DEFAULT 0,
+          merged_jids TEXT NOT NULL DEFAULT '[]',
+          last_analyzed_msg_ts INTEGER NOT NULL DEFAULT 0,
+          pending_new_messages INTEGER NOT NULL DEFAULT 0,
+          needs_ai_refresh INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          last_ai_updated_at INTEGER,
+          PRIMARY KEY (account_id, jid)
+        );
+        INSERT OR IGNORE INTO contact_profiles_v2 (
+          account_id, jid, display_name, phone_number, is_group,
+          core_labels, custom_tags, pinned_labels,
+          relationship, bio_and_facts, communication_style, preferred_languages,
+          ongoing_topics, writing_guidelines, pinned_notes,
+          sample_replies, group_context, style_metrics, shared_details,
+          is_hidden, merged_jids, last_analyzed_msg_ts, pending_new_messages,
+          needs_ai_refresh, created_at, updated_at, last_ai_updated_at
+        )
+        SELECT
+          ${hasAccountCol ? 'account_id' : "'default'"}, jid, display_name, phone_number, is_group,
+          core_labels, custom_tags, pinned_labels,
+          relationship, bio_and_facts, communication_style, preferred_languages,
+          ongoing_topics, writing_guidelines, pinned_notes,
+          sample_replies, group_context, style_metrics, shared_details,
+          is_hidden, merged_jids, last_analyzed_msg_ts, pending_new_messages,
+          needs_ai_refresh, created_at, updated_at, last_ai_updated_at
+        FROM contact_profiles;
+        DROP TABLE contact_profiles;
+        ALTER TABLE contact_profiles_v2 RENAME TO contact_profiles;
+        CREATE INDEX IF NOT EXISTS idx_profiles_display_name ON contact_profiles(display_name);
+        CREATE INDEX IF NOT EXISTS idx_profiles_is_group ON contact_profiles(is_group);
+        CREATE INDEX IF NOT EXISTS idx_profiles_needs_refresh ON contact_profiles(needs_ai_refresh);
+        CREATE INDEX IF NOT EXISTS idx_profiles_updated_at ON contact_profiles(updated_at);
+        CREATE INDEX IF NOT EXISTS idx_profiles_account_id ON contact_profiles(account_id);
+      `);
+    })();
+    console.log('[db] Migrated contact_profiles table to composite PRIMARY KEY (account_id, jid).');
+  }
+}
