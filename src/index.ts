@@ -3,6 +3,7 @@ import {
   cleanupAndRecoverRealPhoneNumbers,
   cleanupCorruptedChatNames,
   closeDatabase,
+  getDatabase,
 } from './db/index.js';
 import { backfillTopProfiles } from './profiles/index.js';
 import { startServer } from './server.js';
@@ -11,16 +12,18 @@ import { initAllWhatsAppAccounts, shutdownAllWhatsAppAccounts } from './whatsapp
 async function main() {
   console.log('[main] Starting WhatsApp MCP server...');
   ensureDirectories();
-
-  try {
-    cleanupCorruptedChatNames();
-    cleanupAndRecoverRealPhoneNumbers();
-    backfillTopProfiles(getBackfillLimit());
-  } catch (err) {
-    console.warn('[main] Startup cleanup/backfill warning:', err);
-  }
-
+  getDatabase();
   startServer();
+
+  setImmediate(() => {
+    try {
+      cleanupCorruptedChatNames();
+      cleanupAndRecoverRealPhoneNumbers();
+      backfillTopProfiles(getBackfillLimit());
+    } catch (err) {
+      console.warn('[main] Startup cleanup/backfill warning:', err);
+    }
+  });
 
   if (!isWhatsAppInitSkipped()) {
     try {

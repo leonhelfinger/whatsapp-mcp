@@ -50,14 +50,21 @@ export function cleanupAndRecoverRealPhoneNumbers(ownerPhones?: string[]): {
     return clean && !knownOwners.has(clean) ? clean : null;
   };
 
+  const pnCache = new Map<string, string | null>();
   const recoverRealPnFromMessages = (accountId: string, jid: string): string | null => {
+    const cacheKey = `${accountId}:${jid}`;
+    if (pnCache.has(cacheKey)) {
+      return pnCache.get(cacheKey) ?? null;
+    }
+
     const rows = db
       .prepare(
-        "SELECT raw_json FROM messages WHERE account_id = ? AND chat_jid = ? AND raw_json LIKE '%@s.whatsapp.net%' ORDER BY timestamp DESC LIMIT 50"
+        'SELECT raw_json FROM messages WHERE account_id = ? AND chat_jid = ? AND raw_json IS NOT NULL ORDER BY timestamp DESC LIMIT 20'
       )
       .all(accountId, jid) as Array<{ raw_json: string }>;
 
     for (const r of rows) {
+      if (!r.raw_json.includes('@s.whatsapp.net')) continue;
       try {
         const parsed = JSON.parse(r.raw_json) as {
           key?: {
@@ -70,12 +77,16 @@ export function cleanupAndRecoverRealPhoneNumbers(ownerPhones?: string[]): {
         const k = parsed?.key || {};
         for (const cand of [k.senderPn, k.remoteJidAlt, k.participantPn, k.participantAlt]) {
           const pn = extractPn(cand);
-          if (pn) return pn;
+          if (pn) {
+            pnCache.set(cacheKey, pn);
+            return pn;
+          }
         }
       } catch {
         // Ignore invalid raw JSON rows
       }
     }
+    pnCache.set(cacheKey, null);
     return null;
   };
 

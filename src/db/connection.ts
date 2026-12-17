@@ -136,7 +136,11 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
   if (!messageCols.includes('account_id')) {
     db.exec("ALTER TABLE messages ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'");
   }
-  db.exec('CREATE INDEX IF NOT EXISTS idx_messages_account_id ON messages(account_id)');
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_messages_account_id ON messages(account_id);
+    CREATE INDEX IF NOT EXISTS idx_messages_acct_chat_ts ON messages(account_id, chat_jid, timestamp DESC);
+    CREATE INDEX IF NOT EXISTS idx_messages_acct_sender_ts ON messages(account_id, sender_jid, timestamp DESC);
+  `);
 
   const chatsCols = db.prepare('PRAGMA table_info(chats)').all() as Array<{ name: string; pk: number }>;
   const chatsHasAccountPk = chatsCols.some((c) => c.name === 'account_id' && c.pk > 0);
