@@ -1,6 +1,7 @@
 import cors from 'cors';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
@@ -71,6 +72,8 @@ export function startServer(): express.Express {
   const paths = resolvePaths();
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const publicDir = path.resolve(currentDir, '..', 'public');
+  const siteDir = path.resolve(currentDir, '..', 'site');
+  const siteIndex = path.join(siteDir, 'index.html');
 
   app.use(
     cors({
@@ -296,6 +299,13 @@ export function startServer(): express.Express {
       });
     }
 
+    // Browser visits get the static site copied to ./site; JSON clients still
+    // receive the status payload below.
+    if (existsSync(siteIndex) && req.accepts(['html', 'json']) === 'html') {
+      res.sendFile(siteIndex);
+      return;
+    }
+
     const authorized = isAuthorizedRequest(req, apiKey);
     if (!authorized) {
       res.json({
@@ -381,6 +391,13 @@ export function startServer(): express.Express {
       }
     }
   });
+
+  // Serve the static site at the root URL. Registered last so the MCP, API
+  // and CRM routes above always win; directory links (/en/harness/) resolve
+  // to their index.html automatically.
+  if (existsSync(siteDir)) {
+    app.use(express.static(siteDir));
+  }
 
   const port = getPort();
   const host = getHost();
