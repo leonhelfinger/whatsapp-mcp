@@ -24,7 +24,7 @@ A self-hosted, multi-account **WhatsApp Model Context Protocol (MCP) server** pa
 flowchart LR
   Clients["AI Agents<br/>(Claude / Cursor / Gemini)"] -->|Streamable HTTP or SSE<br/>/mcp, /sse, /mcp/:accountId| Express["Express Server<br/>+ Optional API Key Auth"]
   Browser["Web Browser"] -->|/profiles & SSE /api/profiles/events| Express
-  Express --> MCP["MCP Tool Registry<br/>(20 Tools + Workflow Instructions)"]
+  Express --> MCP["MCP Tool Registry<br/>(22 Tools + Workflow Instructions)"]
   Express --> Routes["REST API & QR Pairing<br/>(/api/*, /qr, /media/*)"]
   MCP --> Profiles["Profile Engine<br/>(Style DNA, Smart Merge, Closeness)"]
   MCP --> WA["Multi-Account Baileys Manager<br/>(Per-Account WebSockets)"]
@@ -43,7 +43,7 @@ flowchart LR
 - **Dual MCP Transports + Account-Scoped Endpoints**: Supports both **Streamable HTTP** (`/mcp`, `/`) and **legacy SSE** (`/sse`), plus pinned endpoints (`/mcp/:accountId`, `/sse/:accountId`) or an optional `account` tool parameter (`id`, `label`, phone number, or `"all"`).
 - **Contact Intelligence & Writing Briefs**: Builds statistical writing-DNA profiles from chat history (average message length, lowercase ratio, emoji habits, detected languages, closeness score, 6-month activity) and stores AI-enriched bios, open topics, writing guidelines (`Do's & Don'ts`), pinned overrides, and extracted bank/address/contact details.
 - **Automatic Agent Guidance**: Embeds MCP server instructions prompting agents to fetch `get_writing_brief` before drafting replies and call `update_contact_profile` when `needs_ai_refresh` is flagged.
-- **Rich Message Parsing & On-Demand Media**: Parses extended replies, image/video dimensions, voice notes, documents, stickers, locations, polls with options, and emoji reactions (with resolved target snippets), plus `download_media` / `GET /media/:messageId`.
+- **Rich Message Parsing & On-Demand Media**: Parses extended replies, image/video dimensions, voice notes, documents, stickers, locations, polls with options, and emoji reactions (with resolved target snippets), plus `download_media` / `GET /media/:messageId`. `view_media` returns images and audio as inline MCP content, the full video and full PDF as embedded resources, and text documents in full; audio is converted to MP3 when the system `ffmpeg` binary is available. `send_reaction` adds or removes an emoji reaction on a message, and chat/feed results attach each message's current `reactions` summary.
 - **Real-Time Web CRM (`/profiles`)**: Clean glassmorphism UI with account switcher, live SSE message and profile updates, in-modal QR pairing, duplicate contact merging, inline renaming, and locked pinned fields.
 - **Optional Bearer / Header Auth**: Set `API_KEY` to protect all MCP, CRM UI, REST, QR, and media endpoints with constant-time comparison while keeping `/health` responsive for orchestrators.
 
@@ -135,7 +135,7 @@ Point the remote MCP client to:
 
 ---
 
-## MCP Tools Reference (20 Tools)
+## MCP Tools Reference (22 Tools)
 
 Every messaging, sync, and profile tool accepts an optional `account` argument (account ID, label, phone number, or `"all"` on read tools).
 
@@ -153,6 +153,8 @@ Every messaging, sync, and profile tool accepts an optional `account` argument (
 | | `search_messages` | Searches message text and sender names across chats |
 | | `send_whatsapp_message` | Sends a text message to a contact, phone number, group, or JID |
 | | `download_media` | Decrypts and saves an attachment onto persistent storage |
+| | `view_media` | Shows the attachment to the model: image/audio content blocks, full video and PDF as embedded resources, text documents in full; audio becomes MP3 when ffmpeg is available |
+| | `send_reaction` | Adds or removes an emoji reaction on a message (an empty emoji removes it) |
 | | `list_recent_chats` | Lists recent DMs and groups with last active time and unread counts |
 | | `search_chats` | Searches chat titles, phone numbers, and JIDs |
 | | `list_groups` | Lists all participating WhatsApp groups |
@@ -180,6 +182,8 @@ See [`.env.example`](.env.example) for all options:
 | `LOG_LEVEL` | `warn` | Pino logger level for Baileys |
 | `BACKFILL_LIMIT` | `100` | Number of active chats checked for baseline profiling on startup |
 | `SKIP_WHATSAPP_INIT` | `false` | Skips opening WhatsApp WebSockets (useful for UI dev and testing) |
+
+`view_media` converts audio to MP3 with the system `ffmpeg` binary when it is on `PATH` (no extra npm dependency). Without ffmpeg, the original WhatsApp audio format (OGG/Opus or M4A) is returned instead. The bundled Dockerfile does not install ffmpeg.
 
 ---
 

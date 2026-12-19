@@ -58,6 +58,15 @@ export type MessageMediaType =
   | 'location'
   | 'contact';
 
+export interface MessageReactionSummary {
+  emoji: string;
+  sender_jid: string | null;
+  sender_name: string | null;
+  from_me: boolean;
+  timestamp: string;
+  timestamp_ms: number;
+}
+
 export interface FormattedMessage {
   id: string;
   chat_jid: string;
@@ -81,6 +90,8 @@ export interface FormattedMessage {
     target_sender?: string | null;
     target_snippet?: string | null;
   };
+  /** Current reactions on this message, one entry per reacting sender. */
+  reactions?: MessageReactionSummary[];
   media_info?: {
     mimetype?: string;
     file_size?: number;

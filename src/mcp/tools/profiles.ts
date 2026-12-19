@@ -11,6 +11,7 @@ import {
 import {
   errorToolResult,
   formatMessageForMcp,
+  getReactionSummaries,
   jsonToolResult,
   safeIsoDate,
   type McpToolContext,
@@ -236,11 +237,12 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
             note: `Could not find any chat or messages for "${identifier}".`,
           });
         }
+        const reactionSummaries = getReactionSummaries(recentMessages);
         return jsonToolResult({
           status: 'rebuilt_baseline',
           profile,
           recent_messages_for_ai_analysis: recentMessages.map((m) =>
-            formatMessageForMcp(m, profile.display_name)
+            formatMessageForMcp(m, profile.display_name, reactionSummaries)
           ),
           next_step:
             'Review the recent_messages_for_ai_analysis and call update_contact_profile with enriched relationship, bio_and_facts, communication_style, preferred_languages, ongoing_topics, writing_guidelines, and labels.',
@@ -280,6 +282,7 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
           effectiveLimit,
           profile?.account_id || concreteAcct
         );
+        const reactionSummaries = getReactionSummaries(messages);
 
         return jsonToolResult({
           target: {
@@ -298,7 +301,7 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
             sample_replies_from_me: profile?.sample_replies || [],
           },
           recent_messages: messages.map((m) =>
-            formatMessageForMcp(m, profile?.display_name || chat?.name)
+            formatMessageForMcp(m, profile?.display_name || chat?.name, reactionSummaries)
           ),
         });
       } catch (err) {

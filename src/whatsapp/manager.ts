@@ -44,6 +44,7 @@ import {
   extractRealPhoneFromMessageKey,
   type MessageKeyLike,
 } from './parser.js';
+import { buildReactionKey, normalizeReactionEmoji } from './reaction.js';
 
 interface AccountRuntime {
   accountId: string;
@@ -890,5 +891,123 @@ export async function sendWhatsAppMessage(
     messageId,
     recipient: jid,
     timestamp: now,
+  };
+}
+
+export async function sendWhatsAppReaction(
+  messageId: string,
+  emoji: string,
+  accountIdentifier?: string
+): Promise<{
+  success: boolean;
+  accountId: string;
+  messageId: string;
+  chatJid: string;
+  emoji: string;
+  removed: boolean;
+  reactionMessageId: string;
+  timestamp: number;
+}> {
+  const normalizedEmoji = normalizeReactionEmoji(emoji);
+  const db = getDatabase();
+  const row = db
+    .prepare(
+      'SELECT id, account_id, chat_jid, sender_jid, from_me, raw_json FROM messages WHERE id = ?'
+    )
+    .get(messageId) as
+    | {
+        id: string;
+        account_id: string | null;
+        chat_jid: string;
+        sender_jid: string;
+        from_me: number;
+        raw_json: string | null;
+      }
+    | undefined;
+
+  if (!row) {
+    throw new Error(`Message "${messageId}" was not found in the local message database.`);
+  }
+
+  const rowAccountId = row.account_id || 'default';
+  const accountId =
+    accountIdentifier && accountIdentifier.trim().toLowerCase() !== 'all'
+      ? resolveAccountIdFromDb(accountIdentifier)
+      : rowAccountId;
+
+  if (accountId !== rowAccountId) {
+    throw new Error(
+      `Message "${messageId}" belongs to WhatsApp account "${rowAccountId}", not "${accountId}".`
+    );
+  }
+
+  const rt = runtimes.get(accountId);
+  if (!rt?.sock || !rt.status.connected) {
+    throw new Error(
+      `WhatsApp account "${accountId}" is not connected. Please scan QR code or wait for connection.`
+    );
+  }
+
+  let content: proto.IMessage | null | undefined;
+  if (row.raw_json) {
+    try {
+      const raw = JSON.parse(row.raw_json) as { message?: proto.IMessage };
+      content = normalizeMessageContent(raw.message) || raw.message;
+    } catch {
+      content = null;
+    }
+  }
+  if (content?.reactionMessage) {
+    throw new Error(
+      'Cannot add a reaction to a reaction message. Pick the message the reaction is attached to.'
+    );
+  }
+
+  const key = buildReactionKey(row);
+  const result = await rt.sock.sendMessage(row.chat_jid, { react: { text: normalizedEmoji, key } });
+
+  const timestamp = Date.now();
+  const reactionMessageId = result?.key?.id || `reaction_${accountId}_${timestamp}`;
+  const reactionText = normalizedEmoji
+    ? `[Reaction: ${normalizedEmoji} on msg ${messageId}]`
+    : `[Removed reaction on msg ${messageId}]`;
+  const rawPayload =
+    result ||
+    ({
+      key: { remoteJid: row.chat_jid, fromMe: true, id: reactionMessageId },
+      message: { reactionMessage: { text: normalizedEmoji, key } },
+    } as proto.IWebMessageInfo);
+
+  const outgoingMessage: ChatMessage = {
+    id: reactionMessageId,
+    account_id: accountId,
+    chat_jid: row.chat_jid,
+    sender_jid: rt.sock.user?.id || 'me',
+    sender_name: rt.sock.user?.name || 'Me',
+    phone_number: null,
+    text: reactionText,
+    timestamp,
+    from_me: 1,
+    is_read: 1,
+    raw_json: JSON.stringify(rawPayload),
+  };
+
+  try {
+    saveMessage(outgoingMessage);
+    emitLiveMessageEvent(outgoingMessage);
+    notifyNewMessageForProfiling(outgoingMessage);
+  } catch (err) {
+    console.error(`[whatsapp:${accountId}] Failed to save reaction message:`, err);
+  }
+
+  return {
+    success: true,
+    accountId,
+    messageId,
+    chatJid: row.chat_jid,
+    emoji: normalizedEmoji,
+    removed: normalizedEmoji === '',
+    reactionMessageId,
+    timestamp,
   };
 }

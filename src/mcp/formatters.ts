@@ -47,7 +47,104 @@ export function safeIsoDate(ts?: number | string | null): string | null {
   }
 }
 
-export function formatMessageForMcp(m: ChatMessage, chatName?: string | null): FormattedMessage {
+interface ReactionSourceRow {
+  sender_jid: string | null;
+  sender_name: string | null;
+  from_me: number;
+  timestamp: number;
+  text: string | null;
+  raw_json: string | null;
+}
+
+function parseStoredReaction(row: ReactionSourceRow): { targetId: string | null; emoji: string } | null {
+  if (row.raw_json) {
+    try {
+      const parsed = JSON.parse(row.raw_json) as { message?: proto.IMessage };
+      const content = normalizeMessageContent(parsed.message) || parsed.message;
+      if (content?.reactionMessage) {
+        return {
+          targetId: content.reactionMessage.key?.id || null,
+          emoji: content.reactionMessage.text || '',
+        };
+      }
+    } catch {
+      // Fall through to the text representation below.
+    }
+  }
+
+  const text = row.text || '';
+  const match = /^\[(?:Reaction: ([\s\S]*?) on msg|Removed reaction on msg) (.+)\]$/.exec(text);
+  if (!match) return null;
+  return { emoji: match[1] || '', targetId: match[2] };
+}
+
+export type ReactionSummaryMap = Map<string, NonNullable<FormattedMessage['reactions']>>;
+
+/**
+ * Collapse all stored reaction events for the given messages to their current
+ * state: the latest reaction per sender wins, and an empty reaction means
+ * removed. One query covers a whole tool result (messages must carry their
+ * account_id and chat_jid, as every ChatMessage query returns `SELECT *`).
+ */
+export function getReactionSummaries(messages: ChatMessage[]): ReactionSummaryMap {
+  const summaries: ReactionSummaryMap = new Map();
+  if (messages.length === 0) return summaries;
+
+  const wantedIds = new Set(messages.map((message) => message.id));
+
+  try {
+    const db = getDatabase();
+    const rows = db
+      .prepare(
+        `SELECT sender_jid, sender_name, from_me, timestamp, text, raw_json
+           FROM messages
+          WHERE text LIKE '[Reaction%' OR text LIKE '[Removed reaction%'
+          ORDER BY timestamp ASC, rowid ASC`
+      )
+      .all() as ReactionSourceRow[];
+
+    const latestByTarget = new Map<
+      string,
+      Map<string, { row: ReactionSourceRow; emoji: string }>
+    >();
+    for (const row of rows) {
+      const reaction = parseStoredReaction(row);
+      if (!reaction?.targetId || !wantedIds.has(reaction.targetId)) continue;
+      let bySender = latestByTarget.get(reaction.targetId);
+      if (!bySender) {
+        bySender = new Map();
+        latestByTarget.set(reaction.targetId, bySender);
+      }
+      const senderKey = row.from_me ? 'me' : row.sender_jid || 'unknown';
+      bySender.set(senderKey, { row, emoji: reaction.emoji });
+    }
+
+    for (const [targetId, bySender] of latestByTarget) {
+      const current = [...bySender.values()]
+        .filter((entry) => entry.emoji !== '')
+        .map((entry) => ({
+          emoji: entry.emoji,
+          sender_jid: entry.row.sender_jid,
+          sender_name: entry.row.sender_name,
+          from_me: Boolean(entry.row.from_me),
+          timestamp:
+            safeIsoDate(entry.row.timestamp) || new Date(entry.row.timestamp).toISOString(),
+          timestamp_ms: entry.row.timestamp,
+        }));
+      if (current.length > 0) summaries.set(targetId, current);
+    }
+  } catch {
+    // Reaction summaries are best-effort; never fail message reads over them.
+  }
+
+  return summaries;
+}
+
+export function formatMessageForMcp(
+  m: ChatMessage,
+  chatName?: string | null,
+  reactionSummaries?: ReactionSummaryMap
+): FormattedMessage {
   let mediaType: FormattedMessage['media_type'] = 'text';
   let pollDetails: FormattedMessage['poll_details'];
   let reactionDetails: FormattedMessage['reaction_details'];
@@ -147,7 +244,7 @@ export function formatMessageForMcp(m: ChatMessage, chatName?: string | null): F
     }
   }
 
-  return {
+  const formatted: FormattedMessage = {
     id: m.id,
     chat_jid: m.chat_jid,
     chat_name: chatName || null,
@@ -165,6 +262,15 @@ export function formatMessageForMcp(m: ChatMessage, chatName?: string | null): F
     timestamp: safeIsoDate(m.timestamp) || new Date().toISOString(),
     timestamp_ms: m.timestamp,
   };
+
+  if (mediaType !== 'reaction') {
+    const reactions = reactionSummaries
+      ? reactionSummaries.get(m.id)
+      : getReactionSummaries([m]).get(m.id);
+    if (reactions) formatted.reactions = reactions;
+  }
+
+  return formatted;
 }
 
 export const MCP_SERVER_INSTRUCTIONS = `You are connected to a WhatsApp Remote MCP Server with an automatic Contact & Group Profile System.
@@ -181,6 +287,10 @@ MANDATORY WORKFLOW RULES:
    - Write profile metadata (\`bio_and_facts\`, \`relationship\`, \`communication_style\`, \`writing_guidelines\`) in English while recording the contact's \`preferred_languages\`.
    - Never pass \`allow_overwrite_pinned: true\` unless the user explicitly asks to edit pinned notes or pinned labels.
    - Extract shared bank accounts, addresses, emails, phone numbers, IDs, or key links into \`shared_details\`.
-   - Keep \`ongoing_topics\` concise and current.`;
+   - Keep \`ongoing_topics\` concise and current.
+
+3. VIEWING ATTACHMENTS AND REACTING:
+   - Call \`view_media\` with a message id to actually see its attachment (image, sticker, voice note/audio, full video, full PDF, or document).
+   - Call \`send_reaction\` with a message id and a single emoji to react to it; pass an empty emoji string to remove your reaction.`;
 
 export type ToolRegistrar = (server: McpServer, ctx: McpToolContext) => void;

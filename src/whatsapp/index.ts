@@ -21,4 +21,5 @@ export {
   reconnectWhatsAppAccount,
   removeWhatsAppAccount,
   sendWhatsAppMessage,
+  sendWhatsAppReaction,
 } from './manager.js';

@@ -1,27 +1,37 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import fs from 'node:fs';
 import { z } from 'zod';
 import {
   getAllChatHistories,
   getChatHistory,
+  getDatabase,
   getRecentMessagesFeed,
   getUnreadMessages,
   listRecentChats,
   searchChats,
   searchMessages,
 } from '../../db/index.js';
+import { getPublicUrl } from '../../config.js';
 import { getProfileByJid, toCompactSummary } from '../../profiles/index.js';
 import {
   downloadAndSaveMedia,
   requestChatHistory,
+  sendWhatsAppReaction,
   sendWhatsAppMessage,
 } from '../../whatsapp/index.js';
+import { convertAudioToMp3 } from '../../whatsapp/mp3.js';
+import type { ChatMessage } from '../../types.js';
+import { buildViewMediaContent, type ViewableMediaType } from '../media.js';
 import {
   errorToolResult,
   formatMessageForMcp,
+  getReactionSummaries,
   jsonToolResult,
   safeIsoDate,
   type McpToolContext,
 } from '../formatters.js';
+
+const VIEWABLE_MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document', 'sticker']);
 
 export function registerMessagingTools(server: McpServer, ctx: McpToolContext): void {
   server.tool(
@@ -44,6 +54,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       try {
         const acctId = ctx.resolveAcct(account);
         const messages = getUnreadMessages(limit, mark_as_read, acctId);
+        const reactionSummaries = getReactionSummaries(messages);
         const uniqueJids = Array.from(new Set(messages.map((m) => m.chat_jid)));
         const profilesMap: Record<string, unknown> = {};
         for (const jid of uniqueJids) {
@@ -66,7 +77,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
             refreshNeeded.length > 0
               ? `Profiles with needs_ai_refresh=true: ${refreshNeeded.join(', ')}. Automatically call update_contact_profile after reading if new facts, topics, or style details are present.`
               : undefined,
-          messages: messages.map((m) => formatMessageForMcp(m)),
+          messages: messages.map((m) => formatMessageForMcp(m, undefined, reactionSummaries)),
         });
       } catch (err) {
         return errorToolResult('Error retrieving unread messages', err);
@@ -119,6 +130,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
               getProfileByJid(chat.jid, acctId === 'all' ? chat.account_id : acctId)
             )
           : null;
+        const reactionSummaries = getReactionSummaries(messages);
 
         return jsonToolResult({
           query: phone_number,
@@ -134,7 +146,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
               ? 'This contact profile has needs_ai_refresh=true. Automatically call update_contact_profile with any new facts, ongoing topics, language/style nuances, or writing guidelines observed in these messages.'
               : undefined,
           message_count: messages.length,
-          messages: messages.map((m) => formatMessageForMcp(m, chat.name)),
+          messages: messages.map((m) => formatMessageForMcp(m, chat.name, reactionSummaries)),
           note:
             messages.length === 0
               ? 'No messages found in local database for this conversation yet. A background history request has been dispatched.'
@@ -167,10 +179,11 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         const acctId = ctx.resolveAcct(account);
         const effectiveLimit = Math.min(Math.max(1, limit || 50), 100);
         const rows = getRecentMessagesFeed(effectiveLimit, chat_type, acctId);
+        const reactionSummaries = getReactionSummaries(rows);
         return jsonToolResult({
           count: rows.length,
           chat_type_filter: chat_type,
-          feed: rows.map((r) => formatMessageForMcp(r, r.chat_name)),
+          feed: rows.map((r) => formatMessageForMcp(r, r.chat_name, reactionSummaries)),
         });
       } catch (err) {
         return errorToolResult('Error retrieving recent messages feed', err);
@@ -199,6 +212,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         const acctId = ctx.resolveAcct(account);
         const effectiveLimit = Math.min(Math.max(1, limit_per_chat || 5), 20);
         const grouped = getAllChatHistories(effectiveLimit, only_active, acctId);
+        const reactionSummaries = getReactionSummaries(grouped.flatMap((g) => g.messages));
         return jsonToolResult({
           total_conversations: grouped.length,
           conversations: grouped.map((g) => ({
@@ -208,7 +222,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
             unread_count: g.chat.unread_count,
             message_count: g.message_count,
             last_active: safeIsoDate(g.chat.last_active_time),
-            messages: g.messages.map((m) => formatMessageForMcp(m, g.chat.name)),
+            messages: g.messages.map((m) => formatMessageForMcp(m, g.chat.name, reactionSummaries)),
           })),
         });
       } catch (err) {
@@ -230,10 +244,11 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         const acctId = ctx.resolveAcct(account);
         const effectiveLimit = Math.min(Math.max(1, limit || 30), 100);
         const rows = searchMessages(query, effectiveLimit, acctId);
+        const reactionSummaries = getReactionSummaries(rows);
         return jsonToolResult({
           query,
           matches_count: rows.length,
-          messages: rows.map((r) => formatMessageForMcp(r, r.chat_name)),
+          messages: rows.map((r) => formatMessageForMcp(r, r.chat_name, reactionSummaries)),
         });
       } catch (err) {
         return errorToolResult('Error searching messages', err);
@@ -253,6 +268,121 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         return jsonToolResult(result);
       } catch (err) {
         return errorToolResult('Error downloading media', err);
+      }
+    }
+  );
+
+  server.tool(
+    'view_media',
+    'Shows the attachment of a WhatsApp message to the model. Images and stickers come back as image content, audio as an audio content block (MP3 when ffmpeg is available), the full video and full PDF as embedded resources, and text documents in full. Use the message id from a chat or feed result.',
+    {
+      message_id: z.string().describe('The ID of the message carrying the attachment'),
+      account: ctx.accountParam,
+    },
+    async ({ message_id, account }) => {
+      try {
+        const db = getDatabase();
+        const row = db
+          .prepare('SELECT * FROM messages WHERE id = ?')
+          .get(message_id) as ChatMessage | undefined;
+        if (!row) {
+          throw new Error(`Message "${message_id}" was not found in the local message database.`);
+        }
+
+        const rowAccountId = row.account_id || 'default';
+        if (account && account.trim().toLowerCase() !== 'all') {
+          const acct = ctx.resolveAcct(account);
+          if (acct !== rowAccountId) {
+            throw new Error(
+              `Message "${message_id}" belongs to WhatsApp account "${rowAccountId}", not "${acct}".`
+            );
+          }
+        }
+
+        const formatted = formatMessageForMcp(row);
+        if (!formatted.has_media || !VIEWABLE_MEDIA_TYPES.has(formatted.media_type)) {
+          throw new Error('This message has no downloadable media attachment.');
+        }
+
+        const downloaded = await downloadAndSaveMedia(message_id);
+        if (!downloaded.success || !downloaded.filePath) {
+          throw new Error(downloaded.error || 'Media download failed');
+        }
+
+        let filePath = downloaded.filePath;
+        let mimetype = downloaded.mimetype || 'application/octet-stream';
+        let fileSize = downloaded.fileSize || 0;
+        let fileName = downloaded.fileName || message_id;
+        let convertedToMp3 = false;
+
+        if (formatted.media_type === 'audio' && mimetype !== 'audio/mpeg') {
+          const mp3 = await convertAudioToMp3(filePath, message_id);
+          if (mp3.success && mp3.filePath) {
+            filePath = mp3.filePath;
+            fileSize = mp3.fileSize || 0;
+            mimetype = 'audio/mpeg';
+            fileName = `${message_id}.mp3`;
+            convertedToMp3 = true;
+          } else if (mp3.error) {
+            console.warn(`[mcp] MP3 conversion unavailable for ${message_id}: ${mp3.error}`);
+          }
+        }
+
+        const buffer = fs.readFileSync(filePath);
+        if (!fileSize) fileSize = buffer.length;
+        const info = formatted.media_info || {};
+        const mediaUrl =
+          formatted.media_url || `${getPublicUrl()}/media/${encodeURIComponent(message_id)}`;
+
+        const content = buildViewMediaContent(
+          {
+            messageId: message_id,
+            mediaType: formatted.media_type as ViewableMediaType,
+            mimetype,
+            fileName,
+            fileSize,
+            filePath,
+            mediaUrl,
+            width: info.width,
+            height: info.height,
+            seconds: info.seconds,
+            isVoiceNote: info.is_voice_note,
+            convertedToMp3,
+          },
+          buffer
+        );
+
+        return { content };
+      } catch (err) {
+        return errorToolResult('Error viewing media', err);
+      }
+    }
+  );
+
+  server.tool(
+    'send_reaction',
+    'Adds or removes an emoji reaction on a WhatsApp message. Pass an empty emoji to remove your reaction.',
+    {
+      message_id: z.string().describe('The ID of the message to react to'),
+      emoji: z
+        .string()
+        .describe('A single emoji to react with, or an empty string to remove the reaction'),
+      account: ctx.accountParam,
+    },
+    async ({ message_id, emoji, account }) => {
+      try {
+        const result = await sendWhatsAppReaction(message_id, emoji, account);
+        return jsonToolResult({
+          status: result.removed ? 'reaction_removed' : 'reaction_sent',
+          account_id: result.accountId,
+          message_id: result.messageId,
+          chat_jid: result.chatJid,
+          emoji: result.emoji,
+          reaction_message_id: result.reactionMessageId,
+          timestamp: safeIsoDate(result.timestamp) || new Date().toISOString(),
+        });
+      } catch (err) {
+        return errorToolResult('Failed to send WhatsApp reaction', err);
       }
     }
   );
