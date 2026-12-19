@@ -364,6 +364,9 @@ describe('CRM browser auth HTTP', () => {
     assert.equal(shell.status, 200);
     const html = await shell.text();
     assert.ok(html.toLowerCase().includes('<!doctype html'));
+    assert.match(html, /\/profiles\/app\.js\?v=[a-f0-9]{12}/);
+    assert.match(html, /\/profiles\/styles\.css\?v=[a-f0-9]{12}/);
+    assert.match(shell.headers.get('cache-control') || '', /no-store/);
 
     const qr = await fetch(`${base}/qr`, { redirect: 'manual' });
     assert.equal(qr.status, 302);

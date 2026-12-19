@@ -1,7 +1,7 @@
 import cors from 'cors';
 import express from 'express';
-import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
@@ -45,6 +45,25 @@ import {
 interface ActiveSSESession {
   transport: SSEServerTransport;
   server: ReturnType<typeof createWhatsAppMcpServer>;
+}
+
+/** Content hash appended to non-fingerprinted CRM assets so a deploy busts browser/CDN caches. */
+function publicAssetVersion(publicDir: string, fileName: string): string {
+  try {
+    return createHash('sha256').update(readFileSync(path.join(publicDir, fileName))).digest('hex').slice(0, 12);
+  } catch {
+    return '';
+  }
+}
+
+function renderProfilesShell(publicDir: string): string {
+  const html = readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+  const jsVersion = publicAssetVersion(publicDir, 'app.js');
+  const cssVersion = publicAssetVersion(publicDir, 'styles.css');
+  let versioned = html;
+  if (jsVersion) versioned = versioned.replace('src="/profiles/app.js"', 'src="/profiles/app.js?v=' + jsVersion + '"');
+  if (cssVersion) versioned = versioned.replace('href="/profiles/styles.css"', 'href="/profiles/styles.css?v=' + cssVersion + '"');
+  return versioned;
 }
 
 interface ActiveStreamableSession {
@@ -345,7 +364,13 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
 
   // Serve extracted CRM UI assets at /profiles
   app.get('/profiles', (_req, res) => {
-    res.sendFile(path.join(publicDir, 'index.html'));
+    try {
+      const html = renderProfilesShell(publicDir);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.type('html').send(html);
+    } catch {
+      res.sendFile(path.join(publicDir, 'index.html'));
+    }
   });
   app.use('/profiles', express.static(publicDir));
 
