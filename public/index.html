@@ -2,126 +2,150 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>WhatsApp MCP — Contact Intelligence CRM</title>
+  <meta name="color-scheme" content="light dark" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316A34A'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='Arial,sans-serif' font-size='12' font-weight='700' fill='%23ffffff'%3EWA%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var stored = localStorage.getItem('wa_crm_theme');
+        var theme = stored === 'dark' || stored === 'light'
+          ? stored
+          : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.dataset.theme = theme;
+      } catch (e) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="/profiles/styles.css" />
 </head>
-<body>
-  <nav class="rail" aria-label="Filters and Tools">
-    <a href="/profiles" class="brand-mark" title="WhatsApp MCP CRM">WA</a>
-    <div class="rail-group">
-      <button class="rail-btn active" id="nav-all" title="All Contacts &amp; Groups" onclick="setFilter('all', this)">
-        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-      </button>
-      <button class="rail-btn" id="nav-dm" title="1-on-1 Contacts" onclick="setFilter('dm', this)">
-        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-      </button>
-      <button class="rail-btn" id="nav-group" title="Group Chats" onclick="setFilter('group', this)">
-        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-      </button>
-      <button class="rail-btn" id="nav-refresh" title="Needs AI Refresh" onclick="setFilter('refresh', this)">
-        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/></svg>
-        <span class="rail-badge" id="refresh-badge">0</span>
-      </button>
-      <button class="rail-btn" id="nav-hidden" title="Hidden / Ignored Chats" onclick="setFilter('hidden', this)">
-        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-      </button>
-    </div>
-    <div class="rail-spacer"></div>
-    <div class="rail-group">
-      <button class="rail-btn" title="Fix Corrupted Names" onclick="cleanupNames()">
-        <svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-      </button>
-      <button class="rail-btn" title="Backfill Top Chats" onclick="runBackfill()">
-        <svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-      </button>
-      <button class="rail-btn" title="Manage WhatsApp Accounts" onclick="openAccountsModal()">
-        <svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-      </button>
-      <a class="rail-btn" href="/qr" title="WhatsApp QR Pairing">
-        <svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v7h-6"/></svg>
-      </a>
-    </div>
-  </nav>
+<body class="theme-light">
+  <script>
+    (function () {
+      var theme = document.documentElement.dataset.theme;
+      document.body.classList.add(theme === 'dark' ? 'theme-dark' : 'theme-light');
+    })();
+  </script>
 
-  <section class="list-col">
-    <div class="list-top">
-      <div class="list-title-row">
-        <h1 id="list-heading">All Contacts</h1>
-        <div class="list-meta-row">
-          <span class="live-pill offline" id="live-pill">&#9675; Connecting</span>
-          <span class="list-count" id="list-count">0</span>
-        </div>
-      </div>
-      <div class="acct-bar">
-        <select id="account-switcher" class="acct-switcher" onchange="onAccountSwitch()">
-          <option value="all">All Accounts</option>
-        </select>
-        <button class="btn btn-glass btn-acct-add" onclick="openAccountsModal()" title="Manage &amp; Add WhatsApp Accounts">+ Accounts</button>
-      </div>
-      <div class="search-wrap">
-        <svg class="search-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input id="search" class="search-input" type="text" placeholder="Search name, phone, label, topic..." oninput="renderList()" />
-      </div>
-      <div class="cat-pills" id="cat-pills">
-        <button class="cat-pill active" onclick="setCategory('all', this)">All</button>
-      </div>
-    </div>
-    <div class="cards-scroll" id="profile-list"></div>
-  </section>
-
-  <main class="workspace" id="workspace">
-    <div class="empty-state">
-      <h2>Select a contact or group</h2>
-      <p>Pick anyone from your contact list on the left to inspect their closeness score, communication DNA, recent chat transcript, and AI writing guidelines.</p>
-    </div>
-  </main>
-
-  <div class="modal-backdrop" id="merge-modal">
-    <div class="modal-card">
-      <div class="modal-head">
-        <h3>Merge Duplicate Contact</h3>
-        <button class="btn btn-glass btn-sm" onclick="closeMergeModal()">&#10005;</button>
-      </div>
-      <div class="modal-sub">
-        Select the duplicate profile to merge into <strong id="merge-target-name"></strong>. Combined messages, labels, and charts will stay unified under one profile.
-      </div>
-      <input class="input" id="merge-search" placeholder="Filter contacts to merge..." oninput="renderMergeCandidates()" />
-      <div class="modal-list" id="merge-candidates"></div>
-    </div>
+  <div id="boot" class="boot-screen" aria-live="polite">
+    <div class="boot-name">WhatsApp MCP</div>
+    <div class="boot-line"><span></span></div>
   </div>
 
-  <div class="modal-backdrop" id="accounts-modal">
-    <div class="modal-card modal-card-wide">
-      <div class="modal-head">
-        <div>
-          <h3>WhatsApp Accounts</h3>
-          <div class="modal-subtitle">Connect multiple WhatsApp numbers under one MCP URL &mdash; target any account via the <code>account</code> parameter</div>
-        </div>
-        <button class="btn btn-glass btn-sm" onclick="closeAccountsModal()">&#10005;</button>
-      </div>
-      <div class="shared-mcp-bar">
-        <div class="shared-mcp-info">
-          <div class="shared-mcp-label">Shared MCP URL</div>
-          <div class="shared-mcp-value">
-            <code id="shared-mcp-url">/mcp</code>
-            <span class="shared-mcp-sse">SSE: <code id="shared-sse-url">/sse</code></span>
+  <!-- Auth Wall — public shell. No profile, account or SSE requests run before login. -->
+  <div id="auth-wall" hidden>
+    <div class="auth-nav">
+      <div class="brand"><span class="brand-mark">WA</span><span class="brand-name">WhatsApp MCP</span></div>
+      <div class="nav-meta"><span>Contact Intelligence CRM</span><span class="sep"></span><span class="mono">/profiles</span></div>
+    </div>
+    <main class="auth-wrap">
+      <section class="lock-card" aria-label="Workspace sign in">
+        <form id="auth-form" novalidate>
+          <div class="lock-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="10" rx="2.5"></rect><path d="M8 10V8a4 4 0 0 1 8 0v2"></path><path d="M12 14v2"></path></svg>
           </div>
-        </div>
-        <button class="btn btn-primary btn-sm nowrap" onclick="copySharedMcpUrl()">Copy MCP URL</button>
-      </div>
-      <div class="modal-add-row">
-        <input class="input" id="new-account-label" placeholder="New account label (e.g. Work, Personal 2)..." onkeydown="if(event.key==='Enter')addNewAccount()" />
-        <button class="btn btn-primary nowrap" onclick="addNewAccount()">+ Add &amp; Pair</button>
-      </div>
-      <div id="accounts-list" class="accounts-stack"></div>
-    </div>
+          <div class="kicker">Private workspace</div>
+          <h1>Welcome back.</h1>
+          <p class="lede">Enter the workspace password to open your contacts, writing profiles and message history.</p>
+          <label for="auth-password" class="field-label">Workspace password <span class="secret">CRM_PASSWORD</span></label>
+          <div class="field">
+            <input id="auth-password" name="password" type="password" aria-label="Workspace password" autocomplete="current-password" />
+            <button type="button" class="eye" id="auth-eye" aria-label="Show password" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+          <div role="alert" class="error" id="auth-error" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg>
+            <span id="auth-error-text"></span>
+          </div>
+          <button type="submit" class="primary" id="auth-submit"><span id="auth-submit-label">Unlock CRM</span><span class="enter" id="auth-enter">↵</span></button>
+          <p class="safe-line"><span class="safe-dot"></span><span>Signed in on this device. <span class="mono">HttpOnly</span> session, 7-day expiry.</span></p>
+        </form>
+      </section>
+      <div class="auth-foot"><span class="live-dot"></span><span>One shared endpoint <span class="mono">/mcp</span><span class="sep">·</span><span class="mono">/sse</span></span></div>
+    </main>
   </div>
 
-  <div class="toast" id="toast">Saved!</div>
+  <!-- The authenticated workspace -->
+  <div id="app" class="app" hidden>
+    <aside class="rail" aria-label="Primary navigation">
+      <div class="rail-mark">WA</div>
+      <div class="rail-stack">
+        <button class="rail-btn is-active" type="button" data-nav="contacts" title="Contacts" aria-label="Contacts">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+          <span class="rail-count" id="nav-contact-count">0</span>
+        </button>
+        <button class="rail-btn" type="button" data-nav="followups" title="Follow-up queue" aria-label="Follow-up queue">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></svg>
+          <span class="rail-count" id="nav-followup-count">0</span>
+        </button>
+        <button class="rail-btn" type="button" data-nav="pipeline" title="Relationship pipeline" aria-label="Relationship pipeline">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="5" height="18" rx="1"></rect><rect x="10" y="3" width="5" height="12" rx="1"></rect><rect x="17" y="3" width="4" height="15" rx="1"></rect></svg>
+        </button>
+        <button class="rail-btn" type="button" data-nav="agents" title="MCP & AI Agents" aria-label="MCP & AI Agents">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path></svg>
+        </button>
+        <button class="rail-btn" type="button" data-nav="search" title="Search" aria-label="Search">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+        </button>
+      </div>
+      <div class="rail-spacer"></div>
+      <div class="rail-stack">
+        <button class="rail-btn js-theme-toggle" type="button" title="Toggle theme" aria-label="Toggle light / dark theme">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41"></path></svg>
+        </button>
+        <button class="rail-btn js-logout" type="button" title="Lock workspace" aria-label="Lock workspace">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="10" rx="2.5"></rect><path d="M8 10V8a4 4 0 0 1 8 0v2"></path><path d="M12 14v2"></path></svg>
+        </button>
+      </div>
+    </aside>
+
+    <section class="list-col" aria-label="Contacts">
+      <header class="list-top">
+        <div class="list-head"><h1 id="list-heading">Contacts</h1><span class="list-count" id="list-count">0</span></div>
+        <div class="acct-switch" id="acct-switch">
+          <span class="acct-glyph" aria-hidden="true"><i></i><i></i></span>
+          <span id="acct-switch-label">All accounts</span>
+          <span class="acct-count" id="acct-count">0</span>
+          <span class="chev" aria-hidden="true">⌄</span>
+          <select id="account-switcher" class="acct-select-native" aria-label="Account filter"></select>
+        </div>
+        <div class="search">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+          <input id="search" type="text" placeholder="Search contacts, groups, tags…" autocomplete="off" spellcheck="false" aria-label="Search contacts" />
+          <kbd>⌘K</kbd>
+        </div>
+        <div class="cats" id="cat-pills" role="tablist" aria-label="Contact filters"></div>
+      </header>
+      <div class="cards" id="profile-list" role="list" aria-live="polite">
+        <div class="empty-list">Loading contacts…</div>
+      </div>
+      <div class="list-foot"><span class="pulse-dot" id="live-dot"></span><span id="live-pill">Live</span><span class="sep"></span><span id="sync-label">Synced just now</span><span class="mcp-pill" id="mcp-pill">MCP · 23 tools</span></div>
+    </section>
+
+    <main class="detail" id="workspace" aria-label="Contact detail">
+      <div class="detail-scroll" id="detail-scroll">
+        <div class="detail-empty-card">
+          <h2>Select a contact</h2>
+          <p>Choose someone from the list to see their profile, writing style and recent messages.</p>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Follow-Ups, Pipeline and MCP & AI Agents render here. -->
+  <div id="view-root" hidden></div>
+
+  <!-- Command palette overlay (⌘K). -->
+  <div id="command-root" hidden></div>
+
+  <div id="modal-root" class="modal-root"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/profiles/app.js"></script>
 </body>
 </html>

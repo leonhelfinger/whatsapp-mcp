@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import type express from 'express';
+import { isCrmAuthRequired } from '../config.js';
+import { isValidCrmSessionCookie } from './session.js';
 
 function safeCompare(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
@@ -40,6 +42,28 @@ export function isAuthorizedRequest(req: express.Request, apiKey: string): boole
 export function createApiKeyMiddleware(apiKey: string): express.RequestHandler {
   return (req, res, next) => {
     if (req.method === 'OPTIONS' || isAuthorizedRequest(req, apiKey)) {
+      next();
+      return;
+    }
+    res.status(401).json({ error: 'Unauthorized' });
+  };
+}
+
+/**
+ * Browser/API access check used for /api/* and /media/*.
+ * A request is allowed when browser auth is not configured, when it carries a
+ * valid wa_crm_session cookie, or when it presents the configured API_KEY.
+ */
+export function isCrmRequestAuthenticated(req: express.Request, apiKey: string): boolean {
+  if (!isCrmAuthRequired()) return true;
+  if (isValidCrmSessionCookie(req)) return true;
+  if (apiKey && isAuthorizedRequest(req, apiKey)) return true;
+  return false;
+}
+
+export function createCrmAccessMiddleware(apiKey: string): express.RequestHandler {
+  return (req, res, next) => {
+    if (req.method === 'OPTIONS' || isCrmRequestAuthenticated(req, apiKey)) {
       next();
       return;
     }

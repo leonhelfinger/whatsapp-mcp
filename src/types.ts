@@ -189,6 +189,9 @@ export interface ContactProfile {
   closeness_score?: number;
   last_message_preview?: string | null;
   last_active_time?: number | null;
+  last_message_from_me?: boolean | null;
+  avg_reply_minutes?: number | null;
+  open_commitment?: { title: string; detail: string; due_label: string } | null;
   monthly_activity?: Array<{ label: string; mine: number; theirs: number }>;
 }
 

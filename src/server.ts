@@ -15,17 +15,26 @@ import {
   getPublicUrl,
   getRateLimitRpm,
   getStaticSiteDir,
+  isCrmAuthRequired,
+  isLocalPublicUrl,
   resolvePaths,
 } from './config.js';
 import { logger } from './logger.js';
 import { createWhatsAppMcpServer } from './mcp/index.js';
 import { sweepIdleSessions } from './mcp/session-expiry.js';
-import { createApiKeyMiddleware, isAuthorizedRequest } from './middleware/auth.js';
+import {
+  createApiKeyMiddleware,
+  createCrmAccessMiddleware,
+  isAuthorizedRequest,
+  isCrmRequestAuthenticated,
+} from './middleware/auth.js';
 import { createRateLimiter } from './middleware/rate-limit.js';
 import { maskSessionId, redactUrl } from './middleware/redact.js';
-import { registerAccountRoutes } from './routes/accounts.js';
+import { registerAccountRoutes, type AccountRouteOptions } from './routes/accounts.js';
+import { registerAuthRoutes } from './routes/auth.js';
 import { registerProfileRoutes } from './routes/profiles.js';
 import { registerQrRoute } from './routes/qr.js';
+import { registerInsightRoutes } from './routes/insights.js';
 import { APP_VERSION } from './version.js';
 import {
   downloadAndSaveMedia,
@@ -81,11 +90,23 @@ class AbsoluteSSEServerTransport extends SSEServerTransport {
   }
 }
 
-export function createServerApp(): express.Express {
+export interface CreateServerAppOptions {
+  getCurrentQr?: AccountRouteOptions['getCurrentQr'];
+}
+
+export function createServerApp(options: CreateServerAppOptions = {}): express.Express {
   const app = express();
   app.disable('x-powered-by');
   const apiKey = getApiKey();
   const authMiddleware = createApiKeyMiddleware(apiKey);
+
+  if (!isCrmAuthRequired() && !isLocalPublicUrl()) {
+    logger.warn(
+      { public_url: getPublicUrl() },
+      '[auth] SECURITY WARNING: PUBLIC_URL is not localhost but neither CRM_PASSWORD nor API_KEY is set. The browser CRM, API, and media are unprotected.'
+    );
+  }
+
   const paths = resolvePaths();
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const publicDir = path.resolve(currentDir, '..', 'public');
@@ -299,11 +320,28 @@ export function createServerApp(): express.Express {
     });
   });
 
-  // Protect API, MCP, UI, QR, and media routes when API_KEY is configured
-  app.use(
-    ['/api', '/mcp', '/sse', '/messages', '/profiles', '/qr', '/media'],
-    authMiddleware
-  );
+  // Public browser-auth endpoints (session, login, logout) must be reachable
+  // without a cookie so the Auth Wall can render.
+  registerAuthRoutes(app);
+
+  const crmAccess = createCrmAccessMiddleware(apiKey);
+  app.use('/api', crmAccess);
+  app.use('/media', crmAccess);
+
+  // Unauthenticated browser requests to /qr go back to the CRM Auth Wall.
+  app.use('/qr', (req, res, next) => {
+    if (!isCrmAuthRequired() || isCrmRequestAuthenticated(req, apiKey)) {
+      next();
+      return;
+    }
+    res.redirect(302, `/profiles?next=${req.originalUrl}`);
+  });
+
+  // MCP and transports keep their existing Bearer / X-API-Key protection.
+  app.use(['/mcp', '/sse', '/messages'], authMiddleware);
+
+  // The /profiles shell is intentionally public: the client-side Auth Wall
+  // renders before any authenticated API or SSE request is opened.
 
   // Serve extracted CRM UI assets at /profiles
   app.get('/profiles', (_req, res) => {
@@ -330,8 +368,9 @@ export function createServerApp(): express.Express {
   });
 
   registerQrRoute(app);
-  registerAccountRoutes(app);
+  registerAccountRoutes(app, { getCurrentQr: options.getCurrentQr });
   registerProfileRoutes(app);
+  registerInsightRoutes(app);
 
   app.get('/', (req, res) => {
     if (req.headers['mcp-session-id']) {

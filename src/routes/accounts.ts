@@ -6,13 +6,43 @@ import {
   listWhatsAppAccountStatuses,
   reconnectWhatsAppAccount,
   removeWhatsAppAccount,
+  renderQrSvg,
 } from '../whatsapp/index.js';
 
-export function registerAccountRoutes(app: express.Express): void {
+export interface AccountRouteOptions {
+  /** Override for tests: resolve the current pairing QR payload for an account id. */
+  getCurrentQr?: (accountId: string) => string | null;
+}
+
+/** Public account shape: never send the raw pairing payload to API clients. */
+function presentAccountStatus(status: ReturnType<typeof listWhatsAppAccountStatuses>[number]) {
+  return {
+    accountId: status.accountId,
+    label: status.label,
+    isPrimary: status.isPrimary,
+    connected: status.connected,
+    state: status.state,
+    userJid: status.userJid,
+    userName: status.userName,
+    phoneNumber: status.phoneNumber,
+    lastConnectedTime: status.lastConnectedTime,
+    has_pending_qr: Boolean(status.qrCode),
+  };
+}
+
+export function registerAccountRoutes(
+  app: express.Express,
+  options: AccountRouteOptions = {}
+): void {
+  const readCurrentQr =
+    options.getCurrentQr ??
+    ((accountId: string) =>
+      listWhatsAppAccountStatuses().find((account) => account.accountId === accountId)?.qrCode ?? null);
+
   app.get('/api/accounts', (_req, res) => {
     try {
       const accounts = listWhatsAppAccountStatuses();
-      res.json({ count: accounts.length, accounts });
+      res.json({ count: accounts.length, accounts: accounts.map(presentAccountStatus) });
     } catch (err: unknown) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
@@ -58,6 +88,24 @@ export function registerAccountRoutes(app: express.Express): void {
       const id = decodeURIComponent(req.params.id);
       const live = await reconnectWhatsAppAccount(id);
       res.json({ status: 'reconnecting', live });
+    } catch (err: unknown) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Local QR rendering: pairing payloads never go to a third-party image host.
+  // Mounted before the generic account routes; authenticated with the rest of /api/*.
+  app.get('/api/accounts/:id/qr.svg', (req, res) => {
+    try {
+      const id = decodeURIComponent(req.params.id);
+      const payload = readCurrentQr(id);
+      if (!payload) {
+        res.status(404).json({ error: 'No pairing QR is available for this account.' });
+        return;
+      }
+      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.send(renderQrSvg(payload));
     } catch (err: unknown) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }

@@ -61,6 +61,43 @@ export function getApiKey(): string {
   return (process.env.API_KEY || '').trim();
 }
 
+/** Dedicated password for the browser CRM UI. Falls back to API_KEY for login. */
+export function getCrmPassword(): string {
+  return (process.env.CRM_PASSWORD || '').trim();
+}
+
+/** Password accepted by the browser login form: CRM_PASSWORD, else API_KEY. */
+export function getCrmAuthPassword(): string {
+  return getCrmPassword() || getApiKey();
+}
+
+export function isCrmAuthRequired(): boolean {
+  return Boolean(getCrmPassword() || getApiKey());
+}
+
+/** Signed browser session lifetime. Default: 7 days. */
+export function getCrmSessionTtlMs(): number {
+  const raw = process.env.CRM_SESSION_TTL_MS;
+  if (!raw || raw.trim() === '') return 7 * 24 * 60 * 60 * 1000;
+  const ttl = Number.parseInt(raw, 10);
+  return Number.isFinite(ttl) && ttl > 0 ? ttl : 7 * 24 * 60 * 60 * 1000;
+}
+
+export function isLocalPublicUrl(): boolean {
+  try {
+    const host = new URL(getPublicUrl()).hostname.toLowerCase();
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      host.endsWith('.localhost')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function getOwnerNames(): string[] {
   const raw = process.env.OWNER_NAMES || 'Me';
   const list = raw

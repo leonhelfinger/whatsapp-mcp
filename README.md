@@ -31,6 +31,7 @@ flowchart LR
 - **Writing DNA, then a guarded merge.** `rebuild_contact_profile` derives length, capitalization, emoji and language metrics plus real reply samples from message history. `update_contact_profile` merges AI-authored updates while keeping user-locked `pinned_labels` and `pinned_notes` intact unless `allow_overwrite_pinned` is explicitly set.
 - **Media decrypted only when requested.** `view_media` returns images and voice notes as MCP content blocks, text documents in full, and whole videos and PDFs as embedded resources. Audio is converted to MP3 when `ffmpeg` is on `PATH`; without it the original WhatsApp audio is returned. `download_media` still provides the file path and URL.
 - **Hardening for an internet-facing process.** API keys use a constant-time compare; request logs redact `api_key` and other credential parameters; decrypted media is sent with `Cache-Control: private, no-store`; idle Streamable HTTP sessions expire after `MCP_SESSION_TTL_MS`; browser CORS is same-origin unless `CORS_ORIGIN` allows specific origins; per-IP requests are rate limited (`RATE_LIMIT_RPM`, default 120/min) with `Retry-After`.
+- **Browser auth wall and local QR pairing.** `/profiles` is a public shell: with no valid session it shows the Auth Wall and makes zero profile, account or SSE requests. Login checks `CRM_PASSWORD` (or `API_KEY` as fallback) in constant time and sets an `HttpOnly; SameSite=Lax` HMAC-SHA256 `wa_crm_session` cookie that expires after `CRM_SESSION_TTL_MS` (default 7 days) and gains `Secure` behind HTTPS. Five failed logins per IP lock that IP for 15 minutes with `429` + `Retry-After`. Pairing QR codes are rendered locally at `/api/accounts/:id/qr.svg` (and inline on `/qr`) — no QR payload is sent to a third-party image host.
 
 ## The MCP loop
 
@@ -47,7 +48,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Open `http://localhost:8080/profiles`, then link a number via **QR pairing**. Data, WhatsApp auth keys and downloaded media persist in `./data`.
+Open `http://localhost:8080/profiles`. If `CRM_PASSWORD` or `API_KEY` is set, sign in at the Auth Wall first, then link a number via **QR pairing**. Data, WhatsApp auth keys and downloaded media persist in `./data`.
 
 The default image does not include ffmpeg. To enable `view_media` audio → MP3 conversion in Docker, build with the optional ffmpeg layer:
 
@@ -114,11 +115,19 @@ Legacy SSE clients use the same shape with `/sse`:
 
 All linked numbers share the same `/mcp` URL (or `/sse` for legacy clients); there are no per-account endpoints. Call `list_whatsapp_accounts` to see the accounts, then pass `account` (an account id, label or phone number) to any tool. Read tools accept `"all"`; sending tools need one account. When `account` is omitted, tools use the primary account.
 
-Set `API_KEY` before exposing the server. It protects `/mcp`, `/sse`, `/api/*`, `/profiles`, `/qr` and `/media/*` with a Bearer token, `X-API-Key` header or `?api_key=` parameter. An API key is not needed on localhost-only setups.
+Set `API_KEY` before exposing the server to protect `/mcp`, `/sse`, `/messages` and API clients. It is accepted as a Bearer token, `X-API-Key` header, or `?api_key=` parameter. For the browser CRM, set a dedicated `CRM_PASSWORD`: `/api/*`, `/media/*` and `/qr` accept a valid `wa_crm_session` cookie, while `/api/*` (except `/api/auth/*`) and `/media/*` return `401` and `/qr` redirects to `/profiles?next=/qr` without one. If `CRM_PASSWORD` is empty, `API_KEY` is the browser login fallback. Leaving both empty disables auth and logs a pino warning when `PUBLIC_URL` is non-localhost.
 
 ### Multiple numbers, one URL
 
-![WhatsApp Accounts dialog showing Personal and Work connected](docs/assets/multi-account.webp)
+![WhatsApp Accounts dialog showing the shared MCP URL, Connected, Connecting, Scan QR Code and Disconnected states and a local QR pairing view](docs/assets/multi-account.webp)
+
+### Browser auth wall and local QR
+
+Open `/profiles` without a session and you get the Auth Wall — password field with show/hide, Enter-to-submit, inline error and rate-limit states. `/api/auth/session` reports `{ auth_required, authenticated }`; `POST /api/auth/login` sets the signed cookie; `POST /api/auth/logout` clears it. The Lock/Sign-Out button in the rail calls logout. The UI's View Brief modal fetches the same payload as `get_writing_brief` and has a one-click **Copy JSON**; Recent Chat renders inline image thumbnails, audio players and reaction chips from cookie-authenticated `/media/:messageId` URLs.
+
+![Contact Intelligence CRM Auth Wall](docs/assets/auth-wall.webp)
+
+Pairing secrets never leave the server for a third-party image host: the accounts modal loads `/api/accounts/:id/qr.svg`, which renders the QR locally as SVG, and the `/qr` page embeds that same local SVG.
 
 ## MCP tools
 
@@ -186,9 +195,11 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 | :--- | :--- | :--- |
 | `PORT` | `8080` | HTTP port |
 | `HOST` | `0.0.0.0` | HTTP bind address |
-| `PUBLIC_URL` | `http://localhost:8080` | Base URL used in generated media links and SSE callbacks |
+| `PUBLIC_URL` | `http://localhost:8080` | Base URL used in generated media links and SSE callbacks; an `https://` value also marks the session cookie `Secure` |
 | `CORS_ORIGIN` | empty | Comma-separated browser origins. Empty means same-origin only; `*` allows any origin |
-| `API_KEY` | empty | Bearer / `X-API-Key` / `?api_key=` secret for all HTTP routes except `/health` |
+| `API_KEY` | empty | Bearer / `X-API-Key` / `?api_key=` secret for `/mcp`, `/sse`, `/messages` and API clients; also the browser login fallback when `CRM_PASSWORD` is empty |
+| `CRM_PASSWORD` | empty | Dedicated password for the `/profiles` browser Auth Wall. When empty, `API_KEY` is the fallback; both empty disables auth (and logs a warning for non-localhost `PUBLIC_URL`) |
+| `CRM_SESSION_TTL_MS` | `604800000` | Lifetime of the signed `wa_crm_session` cookie in milliseconds (7 days by default) |
 | `STORAGE_DIR` | `./data` | SQLite database, WhatsApp auth state and downloaded media |
 | `OWNER_NAMES` | `Me` | Display names treated as your own when cleaning contact names |
 | `OWNER_PHONES` | empty | Comma-separated self phone numbers excluded from phone recovery |
@@ -206,11 +217,11 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 npm run typecheck && npm run build && npm test
 ```
 
-Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, auth, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting and HTTP hardening. CI runs the same commands on Node 20 and 22.
+Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting and HTTP hardening. CI runs the same commands on Node 20 and 22.
 
 ## Disclaimer
 
-This project uses the community `@whiskeysockets/baileys` library to talk to WhatsApp Web's multi-device protocol. It is not affiliated with or endorsed by WhatsApp or Meta. Keep `STORAGE_DIR` private and set `API_KEY` whenever the server is reachable beyond localhost. Use it at your own risk.
+This project uses the community `@whiskeysockets/baileys` library to talk to WhatsApp Web's multi-device protocol. It is not affiliated with or endorsed by WhatsApp or Meta. Keep `STORAGE_DIR` private and set `CRM_PASSWORD` (browser login) and/or `API_KEY` whenever the server is reachable beyond localhost. Use it at your own risk.
 
 ## License
 

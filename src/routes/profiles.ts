@@ -1,4 +1,5 @@
 import express from 'express';
+import { formatMessageForMcp, getReactionSummaries } from '../mcp/formatters.js';
 import {
   cleanupAndRecoverRealPhoneNumbers,
   cleanupCorruptedChatNames,
@@ -186,7 +187,55 @@ export function registerProfileRoutes(app: express.Express): void {
       const accountId = typeof req.query.account_id === 'string' ? req.query.account_id : undefined;
       const limit = Math.min(Math.max(1, Number(req.query.limit) || 40), 100);
       const messages = getProfileRecentMessages(jid, limit, accountId);
-      res.json({ jid, count: messages.length, messages });
+      const profile = getProfileByJid(jid, accountId);
+      const reactionSummaries = getReactionSummaries(messages);
+      res.json({
+        jid,
+        count: messages.length,
+        messages: messages.map((message) => ({
+          ...message,
+          from_me: Boolean(message.from_me),
+          formatted: formatMessageForMcp(message, profile?.display_name || null, reactionSummaries),
+        })),
+      });
+    } catch (err: unknown) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Exact structure of the MCP get_writing_brief tool, for the UI's View Brief modal.
+  app.get('/api/profiles/:jid/brief', (req, res) => {
+    try {
+      const jid = decodeURIComponent(req.params.jid);
+      const accountId = typeof req.query.account_id === 'string' ? req.query.account_id : undefined;
+      const profile = getProfileByJid(jid, accountId);
+      if (!profile) {
+        res.status(404).json({ error: 'Profile not found' });
+        return;
+      }
+      const limit = Math.min(Math.max(1, Number(req.query.recent_limit) || 20), 50);
+      const messages = getProfileRecentMessages(jid, limit, accountId);
+      const reactionSummaries = getReactionSummaries(messages);
+      res.json({
+        target: {
+          account_id: profile.account_id || accountId || 'default',
+          jid: profile.jid,
+          display_name: profile.display_name || null,
+          is_group: Boolean(profile.is_group),
+        },
+        profile: enrichProfileForUi(profile, true),
+        writing_checklist: {
+          preferred_languages: profile.preferred_languages || 'Match the language of recent messages',
+          communication_style: profile.communication_style || null,
+          writing_guidelines: profile.writing_guidelines || null,
+          pinned_notes: profile.pinned_notes || null,
+          shared_details: profile.shared_details || [],
+          sample_replies_from_me: profile.sample_replies || [],
+        },
+        recent_messages: messages.map((message) =>
+          formatMessageForMcp(message, profile.display_name || null, reactionSummaries)
+        ),
+      });
     } catch (err: unknown) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }

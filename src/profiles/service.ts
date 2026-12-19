@@ -18,6 +18,7 @@ import {
 } from '../types.js';
 import {
   computeClosenessScore,
+  computeReplySignals,
   detectLanguages,
   extractSampleReplies,
   extractTopEmojis,
@@ -150,6 +151,17 @@ function getAllJidsForProfile(profileOrJid: ContactProfile | string, accountId?:
   return Array.from(new Set([profileOrJid.jid, ...(profileOrJid.merged_jids || [])]));
 }
 
+function getReplySignalsForJids(accountId: string, jids: string[]) {
+  const db = getDatabase();
+  const placeholders = jids.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT timestamp, from_me, text FROM messages WHERE account_id = ? AND chat_jid IN (${placeholders}) ORDER BY timestamp ASC`
+    )
+    .all(accountId, ...jids) as Array<{ timestamp: number; from_me: number; text: string | null }>;
+  return computeReplySignals(rows);
+}
+
 export function enrichProfileForUi(
   profile: ContactProfile,
   includeMonthlyActivity = false
@@ -228,12 +240,16 @@ export function enrichProfileForUi(
   } else if (preview && profile.is_group && latestRow?.sender_name) {
     preview = `${latestRow.sender_name}: ${preview}`;
   }
+  const replySignals = getReplySignalsForJids(accountId, jids);
 
   return {
     ...profile,
     closeness_score: closenessScore,
     last_message_preview: preview,
     last_active_time: lastTs,
+    last_message_from_me: latestRow ? Boolean(latestRow.from_me) : null,
+    avg_reply_minutes: replySignals.avg_reply_minutes,
+    open_commitment: replySignals.open_commitment,
     ...(monthlyActivity ? { monthly_activity: monthlyActivity } : {}),
   };
 }
@@ -316,6 +332,7 @@ export function enrichProfilesForUi(profiles: ContactProfile[]): ContactProfile[
   }
 
   return profiles.map((profile, index) => {
+    const accountId = profile.account_id || 'default';
     const aggregate = aggregates.get(index);
     const total = aggregate?.total || 0;
     const mine = aggregate?.mine || 0;
@@ -336,12 +353,16 @@ export function enrichProfilesForUi(profiles: ContactProfile[]): ContactProfile[
     } else if (preview && profile.is_group && latest?.sender_name) {
       preview = `${latest.sender_name}: ${preview}`;
     }
+    const replySignals = getReplySignalsForJids(accountId, getAllJidsForProfile(profile, accountId));
 
     return {
       ...profile,
       closeness_score: closenessScore,
       last_message_preview: preview,
       last_active_time: lastTs,
+      last_message_from_me: latest ? Boolean(latest.from_me) : null,
+      avg_reply_minutes: replySignals.avg_reply_minutes,
+      open_commitment: replySignals.open_commitment,
     };
   });
 }

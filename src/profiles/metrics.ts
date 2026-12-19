@@ -120,3 +120,96 @@ export function computeClosenessScore(params: {
     : Math.round((minSide / maxSide) * 25);
   return Math.min(100, Math.max(1, volumeScore + recencyScore + balanceScore));
 }
+
+export interface ReplySignalRow {
+  timestamp: number;
+  from_me: number | boolean;
+  text?: string | null;
+}
+
+export interface OpenCommitment {
+  title: string;
+  detail: string;
+  due_label: string;
+}
+
+export interface ReplySignals {
+  avg_reply_minutes: number | null;
+  open_commitment: OpenCommitment | null;
+}
+
+function formatCommitmentTitle(text: string): string {
+  const source = text.replace(/[’]/g, "'").replace(/\s+/g, ' ').trim();
+  const english = source.match(/(?:i'll|i will|i'm going to|i am going to)\s+(.*)$/i);
+  if (english) {
+    let rest = english[1].replace(/^(?:send|bring|check|share|prepare|finish|call)\s+/i, '');
+    rest = rest.replace(/^(?:the|a|an|my|our)\s+/i, '');
+    rest = rest.split(/\b(?:tomorrow|today|before|by|on|at|to|for|whenever|as soon|this)\b/i)[0].trim();
+    if (rest.length > 2) return rest.charAt(0).toUpperCase() + rest.slice(1);
+  }
+  const german = source.match(/(?:ich\s+(?:bringe|schicke|schick|sende|mache|hole|besorge|melde)|bring\s+ich|schick\s+ich)\s+(.*)$/i);
+  if (german) {
+    let rest = german[1].replace(/\b(?:mit|morgen|heute|am|bis|zum|zur|vor|nach)\b.*$/i, '').trim();
+    rest = rest.replace(/^(?:den|die|das|dem|der|ein|eine|einen)\s+/i, '').trim();
+    if (rest.length > 2) return rest.charAt(0).toUpperCase() + rest.slice(1);
+  }
+  return source.length > 46 ? source.slice(0, 45).trimEnd() + '…' : source;
+}
+
+function commitmentDueLabel(text: string): string {
+  const lower = text.toLowerCase();
+  if (/\btomorrow\b|\bmorgen\b/.test(lower)) return 'Due tomorrow';
+  if (/\btoday\b|\bheute\b/.test(lower)) return 'Due today';
+  const days: Array<[RegExp, string]> = [
+    [/\b(?:monday|montag)\b/, 'Due Mon'],
+    [/\b(?:tuesday|dienstag)\b/, 'Due Tue'],
+    [/\b(?:wednesday|mittwoch)\b/, 'Due Wed'],
+    [/\b(?:thursday|donnerstag)\b/, 'Due Thu'],
+    [/\b(?:friday|freitag)\b/, 'Due Fri'],
+    [/\b(?:saturday|samstag)\b/, 'Due Sat'],
+    [/\b(?:sunday|sonntag)\b/, 'Due Sun'],
+    [/\bbefore lunch\b|\bvor dem mittagessen\b/, 'Due midday'],
+  ];
+  for (const [pattern, label] of days) if (pattern.test(lower)) return label;
+  return 'Open';
+}
+
+export function computeReplySignals(rows: ReplySignalRow[]): ReplySignals {
+  const sorted = [...rows].sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
+  let pendingIncoming: number | null = null;
+  let totalGap = 0;
+  let replyCount = 0;
+  let openCommitment: OpenCommitment | null = null;
+
+  for (const row of sorted) {
+    const ts = Number(row.timestamp);
+    const fromMe = Boolean(Number(row.from_me));
+    const text = String(row.text || '').trim();
+    if (!fromMe) {
+      pendingIncoming = ts;
+      continue;
+    }
+    if (pendingIncoming !== null) {
+      const gap = ts - pendingIncoming;
+      if (gap >= 0 && gap <= 7 * 24 * 60 * 60 * 1000) {
+        totalGap += gap;
+        replyCount += 1;
+      }
+      pendingIncoming = null;
+    }
+    if (text.length >= 12 && text.length <= 180 && !text.endsWith('?') && !/^https?:\/\//i.test(text)) {
+      if (/\b(?:i'll|i will|i'm going to|i am going to|ich bringe|ich schicke|ich schick|ich sende|ich mache|ich hole|ich besorge|bring ich|schick ich)\b/i.test(text)) {
+        openCommitment = {
+          title: formatCommitmentTitle(text),
+          detail: text,
+          due_label: commitmentDueLabel(text),
+        };
+      }
+    }
+  }
+
+  return {
+    avg_reply_minutes: replyCount > 0 ? Math.max(1, Math.round(totalGap / replyCount / 60000)) : null,
+    open_commitment: openCommitment,
+  };
+}

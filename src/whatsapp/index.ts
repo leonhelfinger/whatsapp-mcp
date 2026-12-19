@@ -35,3 +35,4 @@ export {
   type OutboundMediaType,
 } from './outbound-media.js';
 export { resolveQuotedMessage } from './quoted.js';
+export { renderQrSvg } from './qr-svg.js';

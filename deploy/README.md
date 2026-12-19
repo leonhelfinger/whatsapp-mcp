@@ -26,7 +26,7 @@ sudo cp deploy/whatsapp-mcp.service /etc/systemd/system/
 sudo systemctl edit --full whatsapp-mcp.service
 ```
 
-At minimum set `STORAGE_DIR`, `PUBLIC_URL` and, if the service is reachable from outside localhost, `API_KEY`. The unit runs `node dist/index.js` from `/opt/whatsapp-mcp`. Then:
+At minimum set `STORAGE_DIR` and `PUBLIC_URL`. If the service is reachable beyond localhost, set `CRM_PASSWORD` for the browser Auth Wall and `API_KEY` for MCP/API clients (`CRM_PASSWORD` can be omitted to use `API_KEY` as the browser login fallback). The unit runs `node dist/index.js` from `/opt/whatsapp-mcp`. Then:
 
 ```bash
 sudo systemctl daemon-reload
@@ -64,11 +64,21 @@ ingress:
 
 Install cloudflared as a service on the host, or run it under systemd alongside the unit in this directory. Keep port 8080 on the loopback interface when a reverse proxy is in front of it.
 
+## Browser auth wall and QR security
+
+- **Browser login.** `/profiles` serves the Auth Wall when `CRM_PASSWORD` (or the `API_KEY` fallback) is set. Login is constant-time and sets an `HttpOnly; SameSite=Lax; Path=/; Max-Age=…` `wa_crm_session` cookie, signed with HMAC-SHA256 from the password. The cookie lifetime is `CRM_SESSION_TTL_MS` (default `604800000`, seven days). It gets `Secure` when `PUBLIC_URL` starts with `https://` or the proxy sends `x-forwarded-proto: https`.
+- **Lockout.** Five failed login attempts per IP lock that IP for 15 minutes and return `429` with `Retry-After`.
+- **Access rules.** `/api/*` (except `/api/auth/*`) and `/media/*` require a valid session cookie or API key and otherwise return `401`. `/qr` redirects unauthenticated browsers to `/profiles?next=/qr`, then returns them to the pairing page after login. `/profiles` itself stays public only as the shell that renders the Auth Wall; no profile, account or SSE request runs before login.
+- **API clients.** Bearer tokens and `X-API-Key` keep working for `/mcp`, `/sse`, `/messages` and API clients. Browser sessions do not replace API keys for MCP access.
+- **Local QR only.** Pairing codes are rendered locally as SVG at `/api/accounts/:id/qr.svg` (authenticated) and inline on `/qr`; no pairing data is sent to a third-party image host.
+- **Misconfiguration warning.** If `PUBLIC_URL` is non-localhost and neither `CRM_PASSWORD` nor `API_KEY` is set, startup logs a loud pino warning that the browser CRM, API and media are unprotected.
+
 ## Optional extras
 
 - **MP3 for `view_media`**: `sudo apt-get install -y ffmpeg` on Debian/Armbian. Without ffmpeg, audio stays in WhatsApp's original OGG/M4A format.
 - **Static site at `/`**: set `STATIC_SITE_DIR=/opt/site` to serve a folder with an `index.html` at the root URL. Leave it unset to keep the JSON status response.
 - **Idle MCP sessions**: adjust `MCP_SESSION_TTL_MS` if your MCP client holds long-lived sessions. Default is 30 minutes.
+- **Browser sessions**: adjust `CRM_SESSION_TTL_MS` for the signed `wa_crm_session` cookie lifetime (default seven days).
 - **Rate limiting**: `RATE_LIMIT_RPM` defaults to 120 requests/minute per IP for `/api`, `/mcp`, `/sse`, `/messages`, `/qr` and `/media` (health checks are exempt). Set it to `0` to disable limiting.
 - **Multiple numbers**: all linked accounts use the same `/mcp` URL (or `/sse` for legacy clients). Pass the `account` tool parameter to choose one; omit it for the primary account.
 

@@ -12,8 +12,11 @@ Environment=PORT=8080
 Environment=HOST=0.0.0.0
 Environment=STORAGE_DIR=/var/lib/whatsapp-mcp
 Environment=PUBLIC_URL=https://your-domain.example.com
-# Uncomment to protect all MCP, CRM UI, and media endpoints:
+# API clients (MCP/SSE/API); also the browser login fallback when CRM_PASSWORD is empty.
 # Environment=API_KEY=replace-with-long-random-secret
+# Dedicated browser password for the /profiles Auth Wall:
+# Environment=CRM_PASSWORD=replace-with-a-long-random-browser-password
+# Environment=CRM_SESSION_TTL_MS=604800000
 ExecStart=/usr/bin/node /opt/whatsapp-mcp/dist/index.js
 Restart=always
 RestartSec=5
