@@ -9,8 +9,9 @@ import { backfillTopProfiles } from './profiles/index.js';
 import { startServer } from './server.js';
 import { initAllWhatsAppAccounts, shutdownAllWhatsAppAccounts } from './whatsapp/index.js';
 
+import { logger } from './logger.js';
 async function main() {
-  console.log('[main] Starting WhatsApp MCP server...');
+  logger.info('[main] Starting WhatsApp MCP server...');
   ensureDirectories();
   getDatabase();
   startServer();
@@ -21,7 +22,7 @@ async function main() {
       cleanupAndRecoverRealPhoneNumbers();
       backfillTopProfiles(getBackfillLimit());
     } catch (err) {
-      console.warn('[main] Startup cleanup/backfill warning:', err);
+      logger.warn({ err: err }, '[main] Startup cleanup/backfill warning:');
     }
   });
 
@@ -29,14 +30,14 @@ async function main() {
     try {
       await initAllWhatsAppAccounts();
     } catch (err) {
-      console.error('[main] Error initializing WhatsApp accounts:', err);
+      logger.error({ err: err }, '[main] Error initializing WhatsApp accounts:');
     }
   } else {
-    console.log('[main] SKIP_WHATSAPP_INIT is set; skipping WhatsApp socket connections.');
+    logger.info('[main] SKIP_WHATSAPP_INIT is set; skipping WhatsApp socket connections.');
   }
 
   const shutdown = () => {
-    console.log('\n[main] Shutting down gracefully...');
+    logger.info('\n[main] Shutting down gracefully...');
     shutdownAllWhatsAppAccounts();
     closeDatabase();
     process.exit(0);
@@ -47,6 +48,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error('[main] Unhandled startup exception:', err);
+  logger.error({ err: err }, '[main] Unhandled startup exception:');
   process.exit(1);
 });

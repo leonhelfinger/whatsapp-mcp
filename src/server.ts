@@ -6,12 +6,27 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { getApiKey, getHost, getPort, getPublicUrl, resolvePaths } from './config.js';
+import {
+  getApiKey,
+  getCorsOrigin,
+  getHost,
+  getMcpSessionTtlMs,
+  getPort,
+  getPublicUrl,
+  getRateLimitRpm,
+  getStaticSiteDir,
+  resolvePaths,
+} from './config.js';
+import { logger } from './logger.js';
 import { createWhatsAppMcpServer } from './mcp/index.js';
+import { sweepIdleSessions } from './mcp/session-expiry.js';
 import { createApiKeyMiddleware, isAuthorizedRequest } from './middleware/auth.js';
+import { createRateLimiter } from './middleware/rate-limit.js';
+import { maskSessionId, redactUrl } from './middleware/redact.js';
 import { registerAccountRoutes } from './routes/accounts.js';
 import { registerProfileRoutes } from './routes/profiles.js';
 import { registerQrRoute } from './routes/qr.js';
+import { APP_VERSION } from './version.js';
 import {
   downloadAndSaveMedia,
   getWhatsAppStatus,
@@ -26,6 +41,7 @@ interface ActiveSSESession {
 interface ActiveStreamableSession {
   transport: StreamableHTTPServerTransport;
   server: ReturnType<typeof createWhatsAppMcpServer>;
+  lastActivityAt: number;
 }
 
 class AbsoluteSSEServerTransport extends SSEServerTransport {
@@ -65,19 +81,22 @@ class AbsoluteSSEServerTransport extends SSEServerTransport {
   }
 }
 
-export function startServer(): express.Express {
+export function createServerApp(): express.Express {
   const app = express();
+  app.disable('x-powered-by');
   const apiKey = getApiKey();
   const authMiddleware = createApiKeyMiddleware(apiKey);
   const paths = resolvePaths();
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const publicDir = path.resolve(currentDir, '..', 'public');
-  const siteDir = path.resolve(currentDir, '..', 'site');
-  const siteIndex = path.join(siteDir, 'index.html');
+  // A separate static site is not part of this repo. Only serve one when the
+  // operator points STATIC_SITE_DIR at it explicitly.
+  const siteDir = getStaticSiteDir();
+  const siteIndex = siteDir ? path.join(siteDir, 'index.html') : null;
 
   app.use(
     cors({
-      origin: '*',
+      origin: getCorsOrigin(),
       methods: ['GET', 'POST', 'OPTIONS', 'HEAD', 'PUT', 'DELETE'],
       allowedHeaders: ['*'],
       exposedHeaders: ['*'],
@@ -86,28 +105,54 @@ export function startServer(): express.Express {
 
   app.use((req, _res, next) => {
     const sess = req.headers['mcp-session-id'] || req.query.sessionId || 'none';
-    console.log(`[http] ${req.method} ${req.url} (session=${sess})`);
+    logger.info(
+      { method: req.method, url: redactUrl(req.url), session: maskSessionId(sess) },
+      '[http] request'
+    );
     next();
   });
 
+  const rateLimitRpm = getRateLimitRpm();
+  if (rateLimitRpm > 0) {
+    app.use(
+      ['/api', '/mcp', '/sse', '/messages', '/qr', '/media'],
+      createRateLimiter({ rpm: rateLimitRpm })
+    );
+  }
+
   const sseSessions = new Map<string, ActiveSSESession>();
   const streamableSessions = new Map<string, ActiveStreamableSession>();
+  const streamableSessionTtlMs = getMcpSessionTtlMs();
+  const sessionSweepTimer = setInterval(
+    () => {
+      try {
+        sweepIdleSessions(streamableSessions, streamableSessionTtlMs, (session) =>
+          session.transport.close()
+        );
+      } catch (err) {
+        logger.error({ err }, '[mcp-http] Idle session sweep failed');
+      }
+    },
+    Math.max(1000, Math.min(60_000, Math.floor(streamableSessionTtlMs / 2)))
+  );
+  sessionSweepTimer.unref?.();
 
   const getOrCreateStreamableSession = async (
-    req: express.Request,
-    defaultAccountId?: string
+    req: express.Request
   ): Promise<ActiveStreamableSession> => {
     const sessionId =
       (req.headers['mcp-session-id'] as string) || (req.query.sessionId as string);
     if (sessionId && streamableSessions.has(sessionId)) {
-      return streamableSessions.get(sessionId)!;
+      const existing = streamableSessions.get(sessionId)!;
+      existing.lastActivityAt = Date.now();
+      return existing;
     }
 
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: true,
     });
-    const server = createWhatsAppMcpServer(defaultAccountId);
+    const server = createWhatsAppMcpServer();
 
     transport.onclose = () => {
       if (transport.sessionId) {
@@ -116,7 +161,7 @@ export function startServer(): express.Express {
     };
 
     await server.connect(transport);
-    return { transport, server };
+    return { transport, server, lastActivityAt: Date.now() };
   };
 
   const handleStreamable = async (req: express.Request, res: express.Response) => {
@@ -148,9 +193,7 @@ export function startServer(): express.Express {
         return;
       }
 
-      const defaultAccountId =
-        req.params?.accountId || (req.query?.account as string) || undefined;
-      const session = await getOrCreateStreamableSession(req, defaultAccountId);
+      const session = await getOrCreateStreamableSession(req);
 
       if (req.method === 'POST') {
         req.headers.accept = 'application/json, text/event-stream';
@@ -165,11 +208,12 @@ export function startServer(): express.Express {
 
       await session.transport.handleRequest(req, res);
 
+      session.lastActivityAt = Date.now();
       if (session.transport.sessionId) {
         streamableSessions.set(session.transport.sessionId, session);
       }
     } catch (err: unknown) {
-      console.error('[mcp-http] Error handling request:', err);
+      logger.error({ err }, '[mcp-http] Error handling request');
       if (!res.headersSent) {
         res.status(500).json({
           error: err instanceof Error ? err.message : 'Streamable HTTP error',
@@ -188,13 +232,10 @@ export function startServer(): express.Express {
         ? getPublicUrl()
         : `${req.protocol}://${req.get('host') || `localhost:${getPort()}`}`;
 
-    const defaultAccountId =
-      req.params?.accountId || (req.query?.account as string) || undefined;
-
-    console.log(`[mcp-sse] New SSE stream (account=${defaultAccountId || 'default'})`);
+    logger.info('[mcp-sse] New SSE stream');
 
     const transport = new AbsoluteSSEServerTransport('/messages', res, baseUrl);
-    const server = createWhatsAppMcpServer(defaultAccountId);
+    const server = createWhatsAppMcpServer();
     sseSessions.set(transport.sessionId, { transport, server });
 
     res.on('close', () => {
@@ -204,7 +245,7 @@ export function startServer(): express.Express {
     try {
       await server.connect(transport);
     } catch (err) {
-      console.error('[mcp-sse] Error connecting server to transport:', err);
+      logger.error({ err }, '[mcp-sse] Error connecting server to transport');
       sseSessions.delete(transport.sessionId);
     }
   };
@@ -215,7 +256,7 @@ export function startServer(): express.Express {
       res.json({
         status: 'online',
         service: 'whatsapp-mcp',
-        version: '2.0.0',
+        version: APP_VERSION,
         uptime_seconds: Math.floor(process.uptime()),
       });
       return;
@@ -226,7 +267,7 @@ export function startServer(): express.Express {
     res.json({
       status: 'online',
       service: 'whatsapp-mcp',
-      version: '2.0.0',
+      version: APP_VERSION,
       uptime_seconds: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
       storage: {
@@ -272,13 +313,19 @@ export function startServer(): express.Express {
 
   app.get('/media/:messageId', async (req, res) => {
     const { messageId } = req.params;
-    const result = await downloadAndSaveMedia(messageId);
+    const accountId =
+      typeof req.query.account_id === 'string'
+        ? req.query.account_id
+        : typeof req.query.account === 'string'
+        ? req.query.account
+        : undefined;
+    const result = await downloadAndSaveMedia(messageId, accountId);
     if (!result.success || !result.filePath) {
       res.status(404).json({ error: result.error || 'Media not found or failed to decrypt' });
       return;
     }
     res.setHeader('Content-Type', result.mimetype || 'application/octet-stream');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.sendFile(result.filePath);
   });
 
@@ -301,7 +348,7 @@ export function startServer(): express.Express {
 
     // Browser visits get the static site copied to ./site; JSON clients still
     // receive the status payload below.
-    if (existsSync(siteIndex) && req.accepts(['html', 'json']) === 'html') {
+    if (siteIndex && existsSync(siteIndex) && req.accepts(['html', 'json']) === 'html') {
       res.sendFile(siteIndex);
       return;
     }
@@ -311,7 +358,7 @@ export function startServer(): express.Express {
       res.json({
         status: 'online',
         service: 'whatsapp-mcp',
-        version: '2.0.0',
+        version: APP_VERSION,
         auth_required: true,
         profiles_ui: '/profiles',
         health: '/health',
@@ -323,7 +370,7 @@ export function startServer(): express.Express {
     res.json({
       status: 'online',
       service: 'whatsapp-mcp',
-      version: '2.0.0',
+      version: APP_VERSION,
       uptime_seconds: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
       storage: {
@@ -352,21 +399,21 @@ export function startServer(): express.Express {
     });
   });
 
-  app.get(['/sse', '/sse/:accountId'], async (req, res) => {
+  app.get('/sse', async (req, res) => {
     if (req.headers['mcp-session-id']) {
       return handleStreamable(req, res);
     }
     return handleSseConnection(req, res);
   });
 
-  app.get(['/mcp', '/mcp/:accountId'], async (req, res) => {
+  app.get('/mcp', async (req, res) => {
     return handleStreamable(req, res);
   });
 
   app.post('/', authMiddleware, handleStreamable);
   app.delete('/', authMiddleware, handleStreamable);
-  app.post(['/sse', '/sse/:accountId', '/mcp', '/mcp/:accountId'], handleStreamable);
-  app.delete(['/sse', '/sse/:accountId', '/mcp', '/mcp/:accountId'], handleStreamable);
+  app.post(['/sse', '/mcp'], handleStreamable);
+  app.delete(['/sse', '/mcp'], handleStreamable);
 
   app.post('/messages', async (req, res) => {
     const sessionId = req.query.sessionId as string;
@@ -383,7 +430,7 @@ export function startServer(): express.Express {
     try {
       await session.transport.handlePostMessage(req, res);
     } catch (err: unknown) {
-      console.error(`[mcp-sse] Error handling post message for ${sessionId}:`, err);
+      logger.error({ err, sessionId }, '[mcp-sse] Error handling post message');
       if (!res.headersSent) {
         res.status(500).json({
           error: err instanceof Error ? err.message : 'Internal error',
@@ -392,18 +439,22 @@ export function startServer(): express.Express {
     }
   });
 
-  // Serve the static site at the root URL. Registered last so the MCP, API
-  // and CRM routes above always win; directory links (/en/harness/) resolve
-  // to their index.html automatically.
-  if (existsSync(siteDir)) {
+  // Optional external static site (STATIC_SITE_DIR), registered last so the
+  // MCP, API and CRM routes above always win.
+  if (siteDir && existsSync(siteDir)) {
     app.use(express.static(siteDir));
   }
 
+  return app;
+}
+
+export function startServer(): express.Express {
+  const app = createServerApp();
   const port = getPort();
   const host = getHost();
   app.listen(port, host, () => {
-    console.log(`[server] WhatsApp MCP listening on http://${host}:${port}`);
-    console.log(`[server] Profiles CRM UI: http://localhost:${port}/profiles`);
+    logger.info(`[server] WhatsApp MCP listening on http://${host}:${port}`);
+    logger.info(`[server] Profiles CRM UI: http://localhost:${port}/profiles`);
   });
 
   return app;

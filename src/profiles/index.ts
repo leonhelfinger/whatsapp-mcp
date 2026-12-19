@@ -12,6 +12,7 @@ export {
   toCompactSummary,
   getProfileByJid,
   enrichProfileForUi,
+  enrichProfilesForUi,
   resolveAndGetProfile,
   listProfiles,
   upsertProfileSmartMerge,

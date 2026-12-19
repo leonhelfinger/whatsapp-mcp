@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import { ensureDirectories, resolvePaths } from '../config.js';
 
+import { logger } from '../logger.js';
 let dbInstance: Database.Database | null = null;
 let activeDbPath: string | null = null;
 
@@ -35,7 +36,8 @@ export function closeDatabase(): void {
 function initSchema(db: Database.Database, defaultAuthDir: string): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS messages (
-      id TEXT PRIMARY KEY,
+      id TEXT NOT NULL,
+      account_id TEXT NOT NULL DEFAULT 'default',
       chat_jid TEXT NOT NULL,
       sender_jid TEXT NOT NULL,
       sender_name TEXT,
@@ -44,7 +46,13 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
       timestamp INTEGER NOT NULL,
       from_me INTEGER NOT NULL,
       is_read INTEGER NOT NULL DEFAULT 0,
-      raw_json TEXT
+      raw_json TEXT,
+      PRIMARY KEY (account_id, id)
+    );
+
+    CREATE TABLE IF NOT EXISTS app_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS chats (
@@ -136,11 +144,66 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
   if (!messageCols.includes('account_id')) {
     db.exec("ALTER TABLE messages ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'");
   }
+
+  const messagePkCols = db
+    .prepare('PRAGMA table_info(messages)')
+    .all() as Array<{ name: string; pk: number }>;
+  const hasCompositeMessagePk = messagePkCols.some(
+    (c) => c.name === 'account_id' && c.pk > 0
+  );
+
+  if (!hasCompositeMessagePk) {
+    db.transaction(() => {
+      db.exec(`
+        DROP TRIGGER IF EXISTS messages_ai;
+        DROP TRIGGER IF EXISTS messages_ad;
+        DROP TRIGGER IF EXISTS messages_au;
+        DROP TABLE IF EXISTS messages_fts;
+
+        CREATE TABLE messages_v2 (
+          id TEXT NOT NULL,
+          account_id TEXT NOT NULL DEFAULT 'default',
+          chat_jid TEXT NOT NULL,
+          sender_jid TEXT NOT NULL,
+          sender_name TEXT,
+          phone_number TEXT,
+          text TEXT,
+          timestamp INTEGER NOT NULL,
+          from_me INTEGER NOT NULL,
+          is_read INTEGER NOT NULL DEFAULT 0,
+          raw_json TEXT,
+          PRIMARY KEY (account_id, id)
+        );
+
+        INSERT OR IGNORE INTO messages_v2 (
+          id, account_id, chat_jid, sender_jid, sender_name, phone_number,
+          text, timestamp, from_me, is_read, raw_json
+        )
+        SELECT
+          id, account_id, chat_jid, sender_jid, sender_name, phone_number,
+          text, timestamp, from_me, is_read, raw_json
+        FROM messages;
+
+        DROP TABLE messages;
+        ALTER TABLE messages_v2 RENAME TO messages;
+      `);
+    })();
+    logger.info('[db] Migrated messages table to composite PRIMARY KEY (account_id, id).');
+  }
+
   db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_messages_chat_jid ON messages(chat_jid);
+    CREATE INDEX IF NOT EXISTS idx_messages_sender_jid ON messages(sender_jid);
+    CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_messages_is_read ON messages(is_read);
+    CREATE INDEX IF NOT EXISTS idx_messages_phone ON messages(phone_number);
+    CREATE INDEX IF NOT EXISTS idx_messages_id ON messages(id);
     CREATE INDEX IF NOT EXISTS idx_messages_account_id ON messages(account_id);
     CREATE INDEX IF NOT EXISTS idx_messages_acct_chat_ts ON messages(account_id, chat_jid, timestamp DESC);
     CREATE INDEX IF NOT EXISTS idx_messages_acct_sender_ts ON messages(account_id, sender_jid, timestamp DESC);
   `);
+
+  setupMessageSearch(db, !hasCompositeMessagePk);
 
   const chatsCols = db.prepare('PRAGMA table_info(chats)').all() as Array<{ name: string; pk: number }>;
   const chatsHasAccountPk = chatsCols.some((c) => c.name === 'account_id' && c.pk > 0);
@@ -166,7 +229,7 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
         CREATE INDEX IF NOT EXISTS idx_chats_account_id ON chats(account_id);
       `);
     })();
-    console.log('[db] Migrated chats table to composite PRIMARY KEY (account_id, jid).');
+    logger.info('[db] Migrated chats table to composite PRIMARY KEY (account_id, jid).');
   }
 
   const profCols = db.prepare('PRAGMA table_info(contact_profiles)').all() as Array<{ name: string; pk: number }>;
@@ -232,6 +295,42 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
         CREATE INDEX IF NOT EXISTS idx_profiles_account_id ON contact_profiles(account_id);
       `);
     })();
-    console.log('[db] Migrated contact_profiles table to composite PRIMARY KEY (account_id, jid).');
+    logger.info('[db] Migrated contact_profiles table to composite PRIMARY KEY (account_id, jid).');
+  }
+}
+
+function setupMessageSearch(db: Database.Database, forceRebuild: boolean): void {
+  db.exec(`
+    CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts
+      USING fts5(text, sender_name, content='messages', content_rowid='rowid');
+
+    CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+      INSERT INTO messages_fts(rowid, text, sender_name)
+      VALUES (new.rowid, COALESCE(new.text, ''), COALESCE(new.sender_name, ''));
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+      INSERT INTO messages_fts(messages_fts, rowid, text, sender_name)
+      VALUES ('delete', old.rowid, COALESCE(old.text, ''), COALESCE(old.sender_name, ''));
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
+      INSERT INTO messages_fts(messages_fts, rowid, text, sender_name)
+      VALUES ('delete', old.rowid, COALESCE(old.text, ''), COALESCE(old.sender_name, ''));
+      INSERT INTO messages_fts(rowid, text, sender_name)
+      VALUES (new.rowid, COALESCE(new.text, ''), COALESCE(new.sender_name, ''));
+    END;
+  `);
+
+  const initialized = db
+    .prepare("SELECT value FROM app_meta WHERE key = 'messages_fts_initialized'")
+    .get() as { value: string } | undefined;
+
+  if (forceRebuild || !initialized) {
+    db.exec("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')");
+    db.prepare(`
+      INSERT INTO app_meta (key, value) VALUES ('messages_fts_initialized', '1')
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run();
   }
 }

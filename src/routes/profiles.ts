@@ -173,7 +173,7 @@ export function registerProfileRoutes(app: express.Express): void {
         res.status(404).end();
         return;
       }
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cache-Control', 'private, no-store');
       res.sendFile(avatarPath);
     } catch {
       res.status(404).end();

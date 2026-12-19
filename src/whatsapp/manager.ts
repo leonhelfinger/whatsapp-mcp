@@ -11,10 +11,9 @@ import {
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import qrcode from 'qrcode-terminal';
-import pino from 'pino';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ensureDirectories, getLogLevel, getPublicUrl, resolvePaths } from '../config.js';
+import { ensureDirectories, getPublicUrl, resolvePaths } from '../config.js';
 import {
   saveMessage,
   saveMessagesBatch,
@@ -31,7 +30,9 @@ import {
   updateAccountRecord,
   deleteAccountRecord,
   findChat,
+  getMessageById,
 } from '../db/index.js';
+import { logger } from '../logger.js';
 import type { WhatsAppStatus, ChatMessage, WhatsAppAccount } from '../types.js';
 import {
   notifyNewMessageForProfiling,
@@ -45,8 +46,14 @@ import {
   type MessageKeyLike,
 } from './parser.js';
 import { buildReactionKey, normalizeReactionEmoji } from './reaction.js';
+import {
+  buildOutboundMediaContent,
+  loadOutboundMedia,
+  type OutboundMediaType,
+} from './outbound-media.js';
+import { resolveQuotedMessage } from './quoted.js';
 
-interface AccountRuntime {
+export interface AccountRuntime {
   accountId: string;
   sock: WASocket | null;
   currentQr: string | null;
@@ -57,7 +64,6 @@ interface AccountRuntime {
 }
 
 const runtimes = new Map<string, AccountRuntime>();
-const logger = pino({ level: getLogLevel() });
 
 function makeDefaultStatus(acct?: WhatsAppAccount | null, fallbackId: string = 'default'): WhatsAppStatus {
   return {
@@ -120,15 +126,15 @@ export async function syncGroups(accountIdentifier?: string): Promise<number> {
   const accountId = resolveAccountIdFromDb(accountIdentifier);
   const rt = runtimes.get(accountId);
   if (!rt?.sock || !rt.status.connected) {
-    console.log(`[whatsapp:${accountId}] Cannot sync groups: socket is not connected.`);
+    logger.info(`[whatsapp:${accountId}] Cannot sync groups: socket is not connected.`);
     return 0;
   }
 
   try {
-    console.log(`[whatsapp:${accountId}] Fetching participating groups...`);
+    logger.info(`[whatsapp:${accountId}] Fetching participating groups...`);
     const groups = await rt.sock.groupFetchAllParticipating();
     const groupEntries = Object.entries(groups);
-    console.log(`[whatsapp:${accountId}] Discovered ${groupEntries.length} participating groups.`);
+    logger.info(`[whatsapp:${accountId}] Discovered ${groupEntries.length} participating groups.`);
 
     for (const [groupId, group] of groupEntries) {
       const creationMs = group.creation ? Number(group.creation) * 1000 : Date.now();
@@ -137,7 +143,7 @@ export async function syncGroups(accountIdentifier?: string): Promise<number> {
 
     return groupEntries.length;
   } catch (err) {
-    console.error(`[whatsapp:${accountId}] Failed to fetch participating groups:`, err);
+    logger.error({ err: err }, `[whatsapp:${accountId}] Failed to fetch participating groups:`);
     return 0;
   }
 }
@@ -197,7 +203,7 @@ export async function requestChatHistory(
       ? Number(chat.last_active_time)
       : Date.now();
 
-    console.log(
+    logger.info(
       `[whatsapp:${accountId}] Requesting ${count} historical messages for ${targetJid} (anchor: ${oldest?.id || 'none'})`
     );
     await rt.sock.fetchMessageHistory(count, oldestKey, oldestTimestamp);
@@ -216,7 +222,7 @@ export async function requestChatHistory(
     };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`[whatsapp:${accountId}] requestChatHistory error for ${identifier}:`, err);
+    logger.warn({ err: err }, `[whatsapp:${accountId}] requestChatHistory error for ${identifier}:`);
     return {
       success: false,
       message: `Failed to request history: ${msg}`,
@@ -266,7 +272,7 @@ export async function syncAllChatsHistory(
   };
 }
 
-export async function downloadAndSaveMedia(messageId: string): Promise<{
+export async function downloadAndSaveMedia(messageId: string, accountIdentifier?: string): Promise<{
   success: boolean;
   filePath?: string;
   mimetype?: string;
@@ -275,10 +281,11 @@ export async function downloadAndSaveMedia(messageId: string): Promise<{
   mediaUrl?: string;
   error?: string;
 }> {
-  const db = getDatabase();
-  const row = db.prepare('SELECT raw_json FROM messages WHERE id = ?').get(messageId) as
-    | { raw_json: string | null }
-    | undefined;
+  const accountFilter =
+    accountIdentifier && accountIdentifier.trim().toLowerCase() !== 'all'
+      ? resolveAccountIdFromDb(accountIdentifier)
+      : undefined;
+  const row = getMessageById(messageId, accountFilter);
   if (!row || !row.raw_json) {
     return { success: false, error: 'Message not found in database' };
   }
@@ -317,7 +324,10 @@ export async function downloadAndSaveMedia(messageId: string): Promise<{
 
     const { mediaDir } = ensureDirectories();
     const targetPath = path.join(mediaDir, filename);
-    const mediaUrl = `${getPublicUrl()}/media/${encodeURIComponent(messageId)}`;
+    const accountQuery = row.account_id
+      ? `?account_id=${encodeURIComponent(row.account_id)}`
+      : '';
+    const mediaUrl = `${getPublicUrl()}/media/${encodeURIComponent(messageId)}${accountQuery}`;
 
     if (fs.existsSync(targetPath)) {
       const stats = fs.statSync(targetPath);
@@ -331,10 +341,10 @@ export async function downloadAndSaveMedia(messageId: string): Promise<{
       };
     }
 
-    console.log(`[whatsapp] Downloading media for message ${messageId}...`);
+    logger.info(`[whatsapp] Downloading media for message ${messageId}...`);
     const buffer = await downloadMediaMessage(rawMsg as never, 'buffer', {});
     fs.writeFileSync(targetPath, buffer);
-    console.log(`[whatsapp] Media saved: ${targetPath} (${buffer.length} bytes)`);
+    logger.info(`[whatsapp] Media saved: ${targetPath} (${buffer.length} bytes)`);
 
     return {
       success: true,
@@ -346,7 +356,7 @@ export async function downloadAndSaveMedia(messageId: string): Promise<{
     };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(`[whatsapp] Failed to download media for ${messageId}:`, err);
+    logger.error({ err: err }, `[whatsapp] Failed to download media for ${messageId}:`);
     return { success: false, error: msg };
   }
 }
@@ -447,18 +457,20 @@ export function reparseStoredMessages(accountId?: string): number {
   const db = getDatabase();
   const rows = accountId
     ? (db
-        .prepare('SELECT id, raw_json FROM messages WHERE account_id = ? AND raw_json IS NOT NULL')
-        .all(accountId) as Array<{ id: string; raw_json: string }>)
+        .prepare(
+          'SELECT id, account_id, raw_json FROM messages WHERE account_id = ? AND raw_json IS NOT NULL'
+        )
+        .all(accountId) as Array<{ id: string; account_id: string; raw_json: string }>)
     : (db
-        .prepare('SELECT id, raw_json FROM messages WHERE raw_json IS NOT NULL')
-        .all() as Array<{ id: string; raw_json: string }>);
+        .prepare('SELECT id, account_id, raw_json FROM messages WHERE raw_json IS NOT NULL')
+        .all() as Array<{ id: string; account_id: string; raw_json: string }>);
   let updated = 0;
   for (const r of rows) {
     try {
       const parsed = JSON.parse(r.raw_json) as { message?: proto.IMessage };
       const text = extractMessageText(parsed.message);
       if (text) {
-        updateMessageText(r.id, text);
+        updateMessageText(r.id, text, r.account_id);
         updated++;
       }
     } catch {
@@ -500,7 +512,7 @@ export function shutdownAllWhatsAppAccounts(): void {
 export async function initWhatsAppAccount(accountId: string): Promise<WASocket | null> {
   const acct = getWhatsAppAccount(accountId);
   if (!acct) {
-    console.error(`[whatsapp] Account "${accountId}" not found in database.`);
+    logger.error(`[whatsapp] Account "${accountId}" not found in database.`);
     return null;
   }
 
@@ -524,7 +536,7 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
 
   const { state, saveCreds } = await useMultiFileAuthState(acct.auth_dir);
   const { version, isLatest } = await fetchLatestBaileysVersion();
-  console.log(`[whatsapp:${accountId}] Using Baileys v${version.join('.')} (latest: ${isLatest})`);
+  logger.info(`[whatsapp:${accountId}] Using Baileys v${version.join('.')} (latest: ${isLatest})`);
 
   const sock = makeWASocket({
     version,
@@ -564,7 +576,7 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
       rt.currentQr = qr;
       rt.status.state = 'qr_ready';
       rt.status.connected = false;
-      console.log(
+      logger.info(
         `[whatsapp:${accountId}] QR ready for "${acct.label}". Open ${getPublicUrl()}/profiles or /qr?account=${accountId}`
       );
       if (accountId === 'default') {
@@ -583,7 +595,7 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
 
       const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
       const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-      console.log(
+      logger.info(
         `[whatsapp:${accountId}] Connection closed (code=${statusCode}, reconnect=${shouldReconnect})`
       );
 
@@ -591,12 +603,12 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
         rt.reconnectTimer = setTimeout(() => {
           if (!rt.stopped) {
             initWhatsAppAccount(accountId).catch((err) =>
-              console.error(`[whatsapp:${accountId}] Reconnect failed:`, err)
+              logger.error({ err: err }, `[whatsapp:${accountId}] Reconnect failed:`)
             );
           }
         }, 5000);
       } else {
-        console.error(
+        logger.error(
           `[whatsapp:${accountId}] Logged out from WhatsApp. Reconnect or remove account to re-pair.`
         );
       }
@@ -617,7 +629,7 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
         phone_number: rt.status.phoneNumber,
       });
 
-      console.log(
+      logger.info(
         `[whatsapp:${accountId}] Connected as ${rt.status.userName || rt.status.phoneNumber || userJid} (${acct.label})`
       );
       emitAccountUpdatedEvent(getWhatsAppStatus(accountId));
@@ -625,7 +637,7 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
       setTimeout(() => {
         if (!rt.stopped) {
           syncGroups(accountId).catch((e) =>
-            console.error(`[whatsapp:${accountId}] Initial group sync error:`, e)
+            logger.error({ err: e }, `[whatsapp:${accountId}] Initial group sync error:`)
           );
         }
       }, 2000);
@@ -634,7 +646,7 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
 
   sock.ev.on('messaging-history.set', async ({ chats, contacts, messages, syncType }) => {
     if (rt.stopped) return;
-    console.log(
+    logger.info(
       `[whatsapp:${accountId}] History sync (${syncType}): ${chats?.length || 0} chats, ${contacts?.length || 0} contacts, ${messages?.length || 0} messages`
     );
 
@@ -704,9 +716,9 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
       if (messagesToSave.length > 0) {
         try {
           const count = saveMessagesBatch(messagesToSave);
-          console.log(`[whatsapp:${accountId}] Saved ${count} historical messages.`);
+          logger.info(`[whatsapp:${accountId}] Saved ${count} historical messages.`);
         } catch (err) {
-          console.error(`[whatsapp:${accountId}] Error saving historical batch:`, err);
+          logger.error({ err: err }, `[whatsapp:${accountId}] Error saving historical batch:`);
         }
       }
     }
@@ -755,11 +767,11 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
         saveMessage(chatMessage);
         emitLiveMessageEvent(chatMessage);
         notifyNewMessageForProfiling(chatMessage);
-        console.log(
+        logger.info(
           `[whatsapp:${accountId}] ${fromMe ? 'OUT' : 'IN'} ${chatJid}: ${text.slice(0, 60)}`
         );
       } catch (err) {
-        console.error(`[whatsapp:${accountId}] Failed to save message:`, err);
+        logger.error({ err: err }, `[whatsapp:${accountId}] Failed to save message:`);
       }
     }
   });
@@ -784,12 +796,12 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
 
 export async function initAllWhatsAppAccounts(): Promise<void> {
   const accounts = listWhatsAppAccounts();
-  console.log(`[whatsapp] Initializing ${accounts.length} configured account(s)...`);
+  logger.info(`[whatsapp] Initializing ${accounts.length} configured account(s)...`);
   for (const acct of accounts) {
     try {
       await initWhatsAppAccount(acct.id);
     } catch (err) {
-      console.error(`[whatsapp] Failed to initialize account "${acct.id}":`, err);
+      logger.error({ err: err }, `[whatsapp] Failed to initialize account "${acct.id}":`);
     }
   }
 }
@@ -843,16 +855,19 @@ export async function removeWhatsAppAccount(
 export async function sendWhatsAppMessage(
   recipientIdentifier: string,
   text: string,
-  accountIdentifier?: string
+  accountIdentifier?: string,
+  replyToMessageId?: string,
+  runtimeOverride?: AccountRuntime
 ): Promise<{
   success: boolean;
   accountId: string;
   messageId: string;
   recipient: string;
   timestamp: number;
+  replyToMessageId?: string;
 }> {
-  const accountId = resolveAccountIdFromDb(accountIdentifier);
-  const rt = runtimes.get(accountId);
+  const accountId = runtimeOverride?.accountId || resolveAccountIdFromDb(accountIdentifier);
+  const rt = runtimeOverride ?? runtimes.get(accountId);
   if (!rt?.sock || !rt.status.connected) {
     throw new Error(
       `WhatsApp account "${accountId}" is not connected. Please scan QR code or wait for connection.`
@@ -860,9 +875,16 @@ export async function sendWhatsAppMessage(
   }
 
   const { jid, cleanNumber } = normalizePhoneNumber(recipientIdentifier, accountId);
+  const quoted = replyToMessageId
+    ? resolveQuotedMessage(accountId, jid, replyToMessageId)
+    : undefined;
 
-  console.log(`[whatsapp:${accountId}] Sending message to ${jid}: "${text.slice(0, 60)}"`);
-  const result = await rt.sock.sendMessage(jid, { text });
+  logger.info(`[whatsapp:${accountId}] Sending message to ${jid}: "${text.slice(0, 60)}"`);
+  const result = await rt.sock.sendMessage(
+    jid,
+    { text },
+    quoted ? { quoted: quoted as never } : undefined
+  );
 
   const messageId = result?.key.id || `sent_${accountId}_${Date.now()}`;
   const now = Date.now();
@@ -891,6 +913,112 @@ export async function sendWhatsAppMessage(
     messageId,
     recipient: jid,
     timestamp: now,
+    ...(replyToMessageId ? { replyToMessageId } : {}),
+  };
+}
+
+export interface SendWhatsAppMediaInput {
+  recipientIdentifier: string;
+  mediaType: OutboundMediaType;
+  source: string;
+  caption?: string;
+  fileName?: string;
+  mimetype?: string;
+  ptt?: boolean;
+  replyToMessageId?: string;
+  accountIdentifier?: string;
+}
+
+export interface SendWhatsAppMediaResult {
+  success: boolean;
+  accountId: string;
+  messageId: string;
+  recipient: string;
+  mediaType: OutboundMediaType;
+  mimetype: string;
+  fileSize: number;
+  fileName: string;
+  timestamp: number;
+  replyToMessageId?: string;
+}
+
+export async function sendWhatsAppMedia(
+  input: SendWhatsAppMediaInput,
+  runtimeOverride?: AccountRuntime
+): Promise<SendWhatsAppMediaResult> {
+  if (!['image', 'video', 'audio', 'document'].includes(input.mediaType)) {
+    throw new Error('media_type must be one of: image, video, audio, document.');
+  }
+
+  const accountId = runtimeOverride?.accountId || resolveAccountIdFromDb(input.accountIdentifier);
+  const rt = runtimeOverride ?? runtimes.get(accountId);
+  if (!rt?.sock || !rt.status.connected) {
+    throw new Error(
+      `WhatsApp account "${accountId}" is not connected. Please scan QR code or wait for connection.`
+    );
+  }
+
+  const { jid, cleanNumber } = normalizePhoneNumber(input.recipientIdentifier, accountId);
+  const quoted = input.replyToMessageId
+    ? resolveQuotedMessage(accountId, jid, input.replyToMessageId)
+    : undefined;
+  const media = await loadOutboundMedia(input.source, {
+    mediaType: input.mediaType,
+    fileName: input.fileName,
+    mimetype: input.mimetype,
+  });
+
+  const content = buildOutboundMediaContent({
+    mediaType: input.mediaType,
+    buffer: media.buffer,
+    mimetype: media.mimetype,
+    caption: input.caption,
+    fileName: media.fileName,
+    ptt: input.ptt,
+  });
+
+  logger.info(
+    `[whatsapp:${accountId}] Sending ${input.mediaType} (${media.size} bytes) to ${jid}`
+  );
+  const result = await rt.sock.sendMessage(
+    jid,
+    content,
+    quoted ? { quoted: quoted as never } : undefined
+  );
+
+  const messageId = result?.key.id || `sent_${accountId}_${Date.now()}`;
+  const timestamp = Date.now();
+  const text = extractMessageText(result?.message) || input.caption || `[${input.mediaType}]`;
+
+  const outgoingMessage: ChatMessage = {
+    id: messageId,
+    account_id: accountId,
+    chat_jid: jid,
+    sender_jid: rt.sock.user?.id || 'me',
+    sender_name: rt.sock.user?.name || 'Me',
+    phone_number: cleanNumber,
+    text,
+    timestamp,
+    from_me: 1,
+    is_read: 1,
+    raw_json: result ? JSON.stringify(result) : null,
+  };
+
+  saveMessage(outgoingMessage);
+  emitLiveMessageEvent(outgoingMessage);
+  notifyNewMessageForProfiling(outgoingMessage);
+
+  return {
+    success: true,
+    accountId,
+    messageId,
+    recipient: jid,
+    mediaType: input.mediaType,
+    mimetype: media.mimetype,
+    fileSize: media.size,
+    fileName: media.fileName,
+    timestamp,
+    ...(input.replyToMessageId ? { replyToMessageId: input.replyToMessageId } : {}),
   };
 }
 
@@ -909,38 +1037,25 @@ export async function sendWhatsAppReaction(
   timestamp: number;
 }> {
   const normalizedEmoji = normalizeReactionEmoji(emoji);
-  const db = getDatabase();
-  const row = db
-    .prepare(
-      'SELECT id, account_id, chat_jid, sender_jid, from_me, raw_json FROM messages WHERE id = ?'
-    )
-    .get(messageId) as
-    | {
-        id: string;
-        account_id: string | null;
-        chat_jid: string;
-        sender_jid: string;
-        from_me: number;
-        raw_json: string | null;
-      }
-    | undefined;
+  const requestedAccount =
+    accountIdentifier && accountIdentifier.trim().toLowerCase() !== 'all'
+      ? resolveAccountIdFromDb(accountIdentifier)
+      : undefined;
+  const row = getMessageById(messageId, requestedAccount);
 
   if (!row) {
+    if (requestedAccount) {
+      const elsewhere = getMessageById(messageId);
+      if (elsewhere) {
+        throw new Error(
+          `Message "${messageId}" belongs to WhatsApp account "${elsewhere.account_id || 'default'}", not "${requestedAccount}".`
+        );
+      }
+    }
     throw new Error(`Message "${messageId}" was not found in the local message database.`);
   }
 
-  const rowAccountId = row.account_id || 'default';
-  const accountId =
-    accountIdentifier && accountIdentifier.trim().toLowerCase() !== 'all'
-      ? resolveAccountIdFromDb(accountIdentifier)
-      : rowAccountId;
-
-  if (accountId !== rowAccountId) {
-    throw new Error(
-      `Message "${messageId}" belongs to WhatsApp account "${rowAccountId}", not "${accountId}".`
-    );
-  }
-
+  const accountId = row.account_id || 'default';
   const rt = runtimes.get(accountId);
   if (!rt?.sock || !rt.status.connected) {
     throw new Error(
@@ -997,7 +1112,7 @@ export async function sendWhatsAppReaction(
     emitLiveMessageEvent(outgoingMessage);
     notifyNewMessageForProfiling(outgoingMessage);
   } catch (err) {
-    console.error(`[whatsapp:${accountId}] Failed to save reaction message:`, err);
+    logger.error({ err: err }, `[whatsapp:${accountId}] Failed to save reaction message:`);
   }
 
   return {

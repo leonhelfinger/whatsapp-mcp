@@ -21,8 +21,12 @@ export {
   getRecentMessagesFeed,
   getAllChatHistories,
   searchMessages,
+  buildFts5Query,
+  parseSearchTimestamp,
+  getMessageById,
   updateContactName,
   updateMessageText,
+  type MessageSearchFilters,
 } from './messages.js';
 export {
   collectKnownOwnerNames,

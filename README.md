@@ -1,230 +1,216 @@
 # WhatsApp MCP
 
 [![CI](https://github.com/leonhelfinger/whatsapp-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/leonhelfinger/whatsapp-mcp/actions/workflows/ci.yml)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%26%20SSE-111827)](https://modelcontextprotocol.io/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Node.js 20+](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)](package.json)
+[![MIT License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-A self-hosted, multi-account **WhatsApp Model Context Protocol (MCP) server** paired with a **real-time Contact Intelligence CRM**. Designed to give AI assistants (Claude, Cursor, Google Gemini, or custom agents) reliable access to WhatsApp message history, rich media, and per-contact writing style profiles so generated replies match how you actually write.
+A self-hosted WhatsApp MCP server with a contact intelligence CRM. It runs on Node.js 20+, TypeScript, Express, Baileys and SQLite, and exists for two reasons: generic LLM replies sound like a stranger, and single-socket WhatsApp bridges stop working once you add a second number.
 
----
+The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 23 MCP tools.
 
-## Interface Preview
+![Contact Intelligence CRM showing a contact profile, writing style metrics and a six-month activity chart](docs/assets/profiles-crm.webp)
 
-| Contact Intelligence CRM (`/profiles`) | Multi-Account Manager |
-| :---: | :---: |
-| ![Contact Intelligence CRM](docs/assets/profiles-crm.png) | ![Multi-Account Manager](docs/assets/multi-account.png) |
-
----
+<sub>Screenshots use a seeded demo workspace.</sub>
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  Clients["AI Agents<br/>(Claude / Cursor / Gemini)"] -->|Streamable HTTP or SSE<br/>/mcp, /sse, /mcp/:accountId| Express["Express Server<br/>+ Optional API Key Auth"]
-  Browser["Web Browser"] -->|/profiles & SSE /api/profiles/events| Express
-  Express --> MCP["MCP Tool Registry<br/>(22 Tools + Workflow Instructions)"]
-  Express --> Routes["REST API & QR Pairing<br/>(/api/*, /qr, /media/*)"]
-  MCP --> Profiles["Profile Engine<br/>(Style DNA, Smart Merge, Closeness)"]
-  MCP --> WA["Multi-Account Baileys Manager<br/>(Per-Account WebSockets)"]
-  Routes --> Profiles
-  Routes --> WA
-  Profiles --> SQLite[("SQLite (WAL)<br/>messages, chats, profiles, accounts")]
-  WA --> SQLite
-  WA -->|Encrypted Auth & Media| Disk[("Persistent Storage<br/>STORAGE_DIR")]
+  C[MCP client] -->|Streamable HTTP or SSE| S[Express server]
+  S --> T[23 MCP tools]
+  S --> UI["CRM UI /profiles"]
+  T --> P[Profile engine]
+  T --> W[Baileys sockets]
+  P --> D[(SQLite WAL)]
+  W --> D
+  W --> M[Media store]
 ```
 
----
+- **Isolated accounts, one shared endpoint.** Each linked number gets its own Baileys socket and auth directory, but all accounts are reached through the same MCP URL: Streamable HTTP at `/mcp` and legacy SSE at `/sse`. Pass `account` (id, label, phone number, or `"all"` on read tools) to a tool; omitting it uses the primary account.
+- **Local-first SQLite with indexed reads.** Messages, chats and profiles live in one SQLite database in WAL mode (`better-sqlite3`). A composite `(account_id, id)` message key stops the same WhatsApp message id from colliding across accounts, and an FTS5 index (kept in sync by triggers) backs `search_messages` with chat, `from_me`, `after` and `before` filters. The HTTP server binds before WhatsApp sockets and startup cleanup begin, so health checks answer while accounts connect.
+- **Writing DNA, then a guarded merge.** `rebuild_contact_profile` derives length, capitalization, emoji and language metrics plus real reply samples from message history. `update_contact_profile` merges AI-authored updates while keeping user-locked `pinned_labels` and `pinned_notes` intact unless `allow_overwrite_pinned` is explicitly set.
+- **Media decrypted only when requested.** `view_media` returns images and voice notes as MCP content blocks, text documents in full, and whole videos and PDFs as embedded resources. Audio is converted to MP3 when `ffmpeg` is on `PATH`; without it the original WhatsApp audio is returned. `download_media` still provides the file path and URL.
+- **Hardening for an internet-facing process.** API keys use a constant-time compare; request logs redact `api_key` and other credential parameters; decrypted media is sent with `Cache-Control: private, no-store`; idle Streamable HTTP sessions expire after `MCP_SESSION_TTL_MS`; browser CORS is same-origin unless `CORS_ORIGIN` allows specific origins; per-IP requests are rate limited (`RATE_LIMIT_RPM`, default 120/min) with `Retry-After`.
 
-## Features
+## The MCP loop
 
-- **Multi-Account Bridging**: Pair multiple WhatsApp numbers simultaneously (e.g., `Personal`, `Work`), each maintaining its own persistent Baileys WebSocket session and auth directory.
-- **Dual MCP Transports + Account-Scoped Endpoints**: Supports both **Streamable HTTP** (`/mcp`, `/`) and **legacy SSE** (`/sse`), plus pinned endpoints (`/mcp/:accountId`, `/sse/:accountId`) or an optional `account` tool parameter (`id`, `label`, phone number, or `"all"`).
-- **Contact Intelligence & Writing Briefs**: Builds statistical writing-DNA profiles from chat history (average message length, lowercase ratio, emoji habits, detected languages, closeness score, 6-month activity) and stores AI-enriched bios, open topics, writing guidelines (`Do's & Don'ts`), pinned overrides, and extracted bank/address/contact details.
-- **Automatic Agent Guidance**: Embeds MCP server instructions prompting agents to fetch `get_writing_brief` before drafting replies and call `update_contact_profile` when `needs_ai_refresh` is flagged.
-- **Rich Message Parsing & On-Demand Media**: Parses extended replies, image/video dimensions, voice notes, documents, stickers, locations, polls with options, and emoji reactions (with resolved target snippets), plus `download_media` / `GET /media/:messageId`. `view_media` returns images and audio as inline MCP content, the full video and full PDF as embedded resources, and text documents in full; audio is converted to MP3 when the system `ffmpeg` binary is available. `send_reaction` adds or removes an emoji reaction on a message, and chat/feed results attach each message's current `reactions` summary.
-- **Real-Time Web CRM (`/profiles`)**: Clean glassmorphism UI with account switcher, live SSE message and profile updates, in-modal QR pairing, duplicate contact merging, inline renaming, and locked pinned fields.
-- **Optional Bearer / Header Auth**: Set `API_KEY` to protect all MCP, CRM UI, REST, QR, and media endpoints with constant-time comparison while keeping `/health` responsive for orchestrators.
+An agent calls `get_writing_brief` before drafting. The tool returns style metrics, writing guidelines, pinned notes, sample replies and recent messages. The agent can then call `get_chat_history`, `view_media` or `send_reaction`, and send text or media through `send_whatsapp_message` / `send_media` (both accept `reply_to_message_id` to quote a message).
 
----
+![MCP trace showing get_writing_brief, get_chat_history, a style-matched draft and send_whatsapp_message](docs/assets/mcp-workflow.webp)
 
-## Self-Hosting Quick Start
+## Quick start
 
-### Option 1: Docker Compose (Recommended)
+### Docker Compose
 
 ```bash
-git clone https://github.com/leonhelfinger/whatsapp-mcp.git
-cd whatsapp-mcp
 cp .env.example .env
 docker compose up -d --build
 ```
 
-Open **`http://localhost:8080/profiles`** (or **`http://localhost:8080/qr`**) and scan the QR code in WhatsApp via **Settings → Linked Devices → Link a Device**.
+Open `http://localhost:8080/profiles`, then link a number via **QR pairing**. Data, WhatsApp auth keys and downloaded media persist in `./data`.
 
-All SQLite data, Baileys session keys, and decrypted media are persisted under `./data` (`/data` inside the container).
-
-### Option 2: Node.js (Local or Bare-Metal)
-
-**Prerequisites:** Node.js `>= 20.0.0` (Node 20 LTS or 22 LTS recommended) and build tools for `better-sqlite3` (`python3`, `make`, `g++`).
+The default image does not include ffmpeg. To enable `view_media` audio → MP3 conversion in Docker, build with the optional ffmpeg layer:
 
 ```bash
-git clone https://github.com/leonhelfinger/whatsapp-mcp.git
-cd whatsapp-mcp
-npm install
+INSTALL_FFMPEG=true docker compose up -d --build
+```
+
+### Node.js
+
+Requires Node.js 20 or 22 and a C++ toolchain for `better-sqlite3`.
+
+```bash
+npm ci
 cp .env.example .env
 npm run build
 npm start
 ```
 
-For development with hot reload or UI preview without opening WhatsApp sockets:
+For UI or API work without opening WhatsApp sockets:
 
 ```bash
 SKIP_WHATSAPP_INIT=true npm run dev
 ```
 
-### Option 3: Linux `systemd` + Cloudflare Tunnel (24/7 Remote Hosting)
+<details>
+<summary>Linux host, systemd and Cloudflare Tunnel</summary>
 
-For always-on ARM64/x86 Linux servers (Raspberry Pi, Orange Pi, VPS):
+- Clone to `/opt/whatsapp-mcp`, run `npm ci && npm run build`.
+- Copy [`deploy/whatsapp-mcp.service`](deploy/whatsapp-mcp.service) to `/etc/systemd/system/`, set `STORAGE_DIR` and `PUBLIC_URL`, then `systemctl enable --now whatsapp-mcp`.
+- Point a Cloudflare Tunnel (or any reverse proxy) at `http://127.0.0.1:8080` and set `PUBLIC_URL` to the public HTTPS URL.
+- On Debian/Armbian, `apt-get install -y ffmpeg` enables MP3 conversion for `view_media`.
 
-1. Build on the server (`npm ci && npm run build`) and configure the included unit file template at [`deploy/whatsapp-mcp.service`](deploy/whatsapp-mcp.service).
-2. Point a reverse proxy or [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) (`cloudflared`) to `http://127.0.0.1:8080`.
-3. Set `PUBLIC_URL=https://your-domain.example.com` and `API_KEY=<strong-random-secret>` in your environment so SSE callbacks and media URLs resolve publicly.
+Full steps: [`deploy/README.md`](deploy/README.md).
 
----
+</details>
 
-## Connecting AI Clients
+## Connecting MCP clients
 
-### Claude Desktop / Claude Code / Cursor (Streamable HTTP)
-
-Use your server URL (`http://localhost:8080/mcp` locally, or `https://your-domain.example.com/mcp` remotely):
+Streamable HTTP is the recommended transport for Claude Desktop, Claude Code and Cursor:
 
 ```json
 {
   "mcpServers": {
     "whatsapp": {
-      "url": "https://your-domain.example.com/mcp",
-      "headers": {
-        "Authorization": "Bearer YOUR_API_KEY"
-      }
+      "url": "https://your-host.example.com/mcp",
+      "headers": { "Authorization": "Bearer YOUR_API_KEY" }
     }
   }
 }
 ```
 
-To pin an agent session strictly to a secondary WhatsApp account (e.g., `work`), point the URL at `/mcp/work`:
+Legacy SSE clients use the same shape with `/sse`:
 
 ```json
 {
   "mcpServers": {
-    "whatsapp-work": {
-      "url": "https://your-domain.example.com/mcp/work",
-      "headers": {
-        "Authorization": "Bearer YOUR_API_KEY"
-      }
+    "whatsapp-sse": {
+      "url": "https://your-host.example.com/sse",
+      "headers": { "Authorization": "Bearer YOUR_API_KEY" }
     }
   }
 }
 ```
 
-### Google Gemini / Legacy SSE Clients
+All linked numbers share the same `/mcp` URL (or `/sse` for legacy clients); there are no per-account endpoints. Call `list_whatsapp_accounts` to see the accounts, then pass `account` (an account id, label or phone number) to any tool. Read tools accept `"all"`; sending tools need one account. When `account` is omitted, tools use the primary account.
 
-Point the remote MCP client to:
-- **SSE URL**: `https://your-domain.example.com/sse` (or `/sse/<accountId>`)
-- **Streamable HTTP URL**: `https://your-domain.example.com/mcp` (or `/mcp/<accountId>`)
+Set `API_KEY` before exposing the server. It protects `/mcp`, `/sse`, `/api/*`, `/profiles`, `/qr` and `/media/*` with a Bearer token, `X-API-Key` header or `?api_key=` parameter. An API key is not needed on localhost-only setups.
 
----
+### Multiple numbers, one URL
 
-## MCP Tools Reference (22 Tools)
+![WhatsApp Accounts dialog showing Personal and Work connected](docs/assets/multi-account.webp)
 
-Every messaging, sync, and profile tool accepts an optional `account` argument (account ID, label, phone number, or `"all"` on read tools).
+## MCP tools
 
-| Category | Tool | Description |
-| :--- | :--- | :--- |
-| **Accounts & Sync** | `list_whatsapp_accounts` | Lists configured accounts, connection states, and scoped MCP/SSE URLs |
-| | `get_connection_status` | Returns active socket state, phone info, and connected account counts |
-| | `sync_whatsapp_data` | Refreshes participating groups and contacts from WhatsApp into SQLite |
-| | `sync_chat_history` | Requests historical messages for a specific chat/group from the primary phone |
-| | `sync_all_chats_history` | Dispatches on-demand backfill requests across active chats |
-| **Messaging** | `get_unread_messages` | Fetches unread incoming messages + compact contact profiles |
-| | `get_chat_history` | Retrieves recent messages for a contact/group + its contact profile |
-| | `get_recent_messages_feed` | Unified chronological timeline across all chats (filterable DM vs. groups) |
-| | `get_all_chat_history` | Grouped recent messages across all active conversations |
-| | `search_messages` | Searches message text and sender names across chats |
-| | `send_whatsapp_message` | Sends a text message to a contact, phone number, group, or JID |
-| | `download_media` | Decrypts and saves an attachment onto persistent storage |
-| | `view_media` | Shows the attachment to the model: image/audio content blocks, full video and PDF as embedded resources, text documents in full; audio becomes MP3 when ffmpeg is available |
-| | `send_reaction` | Adds or removes an emoji reaction on a message (an empty emoji removes it) |
-| | `list_recent_chats` | Lists recent DMs and groups with last active time and unread counts |
-| | `search_chats` | Searches chat titles, phone numbers, and JIDs |
-| | `list_groups` | Lists all participating WhatsApp groups |
-| **Contact Profiles** | `get_writing_brief` | All-in-one drafting brief: style metrics, guidelines, pinned notes, samples, recent chat |
-| | `get_contact_profile` | Returns the full contact or group profile (auto-builds baseline if missing) |
-| | `update_contact_profile` | Smart-merges AI updates while preserving user-locked `pinned_*` fields |
-| | `list_contact_profiles` | Filters profiles by label, free-text query, group flag, or `needs_ai_refresh` |
-| | `rebuild_contact_profile` | Recomputes statistical style metrics and extracts fresh sample replies |
+Start with these:
 
----
+| Tool | What it returns |
+| :--- | :--- |
+| `get_writing_brief` | One call for drafting: full profile, style metrics, guidelines, pinned notes, sample replies and recent messages |
+| `get_unread_messages` | Unread incoming messages plus compact contact profiles |
+| `view_media` | The actual attachment: image and audio content blocks, full text documents, complete video/PDF resources |
+| `send_reaction` | Add an emoji reaction, or clear yours with an empty emoji |
+| `send_whatsapp_message` | Send text to a contact, group or JID after fetching the writing brief |
+| `send_media` | Send an image, video, audio or document from a local path or http(s) URL, optionally quoted or as a voice note |
+
+<details>
+<summary>Full MCP tool reference (23 tools)</summary>
+
+**Accounts and sync**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `list_whatsapp_accounts` | Accounts, labels, phone numbers, connection state and the one shared MCP/SSE URL |
+| `get_connection_status` | Current connection state and connected account counts |
+| `sync_whatsapp_data` | Refresh participating groups and contact names from WhatsApp |
+| `sync_chat_history` | Request chat history for one contact or group from the linked phone |
+| `sync_all_chats_history` | Dispatch history requests for all active conversations |
+
+**Messaging and media**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `get_unread_messages` | Unread incoming messages and compact profiles |
+| `get_chat_history` | Last N messages for a contact or group, plus its compact profile |
+| `get_recent_messages_feed` | Chronological feed across all chats |
+| `get_all_chat_history` | Grouped recent history for every active conversation |
+| `search_messages` | FTS5 search over message text and sender names; filters: `chat`, `from_me`, `after`, `before` |
+| `list_recent_chats` | Recent chats and groups with last activity and unread count |
+| `search_chats` | Search chat titles, phone numbers and JIDs |
+| `list_groups` | Groups the connected account participates in |
+| `download_media` | Decrypt and save an attachment; returns path, MIME type and URL |
+| `view_media` | Return an attachment to the model as image/audio content or an embedded resource |
+| `send_whatsapp_message` | Send a text message to a contact, group or JID |
+| `send_media` | Send an image, video, audio or document from a local path or URL; supports `caption`, `file_name`, `mimetype`, `ptt` and `reply_to_message_id` |
+| `send_reaction` | Add or remove an emoji reaction on a message |
+
+**Contact profiles**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `get_contact_profile` | Full profile; creates a baseline from history if missing |
+| `update_contact_profile` | Smart merge that preserves pinned labels and pinned notes |
+| `list_contact_profiles` | Filter by label, query, group flag or `needs_ai_refresh` |
+| `rebuild_contact_profile` | Recompute style metrics and reply samples from history |
+| `get_writing_brief` | All-in-one drafting brief with profile, guidelines and recent context |
+
+Chat, feed and search results attach each message's current `reactions` summary. Media message ids from any listing can be passed directly to `view_media`.
+
+</details>
 
 ## Configuration
 
-See [`.env.example`](.env.example) for all options:
+All runtime settings come from environment variables. Defaults match `.env.example` and `src/config.ts`.
 
-| Variable | Default | Description |
+| Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `PORT` | `8080` | HTTP listen port |
+| `PORT` | `8080` | HTTP port |
 | `HOST` | `0.0.0.0` | HTTP bind address |
-| `PUBLIC_URL` | `http://localhost:8080` | Public URL used for SSE callbacks, media links, and MCP metadata |
-| `API_KEY` | *(empty)* | Optional secret token (`Authorization: Bearer`, `X-API-Key`, or `?api_key=`) |
-| `STORAGE_DIR` | `./data` *(or `/mnt/cloud/whatsapp-mcp` if mounted)* | Root folder for SQLite DB, auth credentials, and media |
-| `OWNER_NAMES` | `Me` | Comma-separated self display names excluded when cleaning contact names |
-| `OWNER_PHONES` | *(empty)* | Comma-separated self phone numbers excluded during phone recovery |
-| `LOG_LEVEL` | `warn` | Pino logger level for Baileys |
-| `BACKFILL_LIMIT` | `100` | Number of active chats checked for baseline profiling on startup |
-| `SKIP_WHATSAPP_INIT` | `false` | Skips opening WhatsApp WebSockets (useful for UI dev and testing) |
+| `PUBLIC_URL` | `http://localhost:8080` | Base URL used in generated media links and SSE callbacks |
+| `CORS_ORIGIN` | empty | Comma-separated browser origins. Empty means same-origin only; `*` allows any origin |
+| `API_KEY` | empty | Bearer / `X-API-Key` / `?api_key=` secret for all HTTP routes except `/health` |
+| `STORAGE_DIR` | `./data` | SQLite database, WhatsApp auth state and downloaded media |
+| `OWNER_NAMES` | `Me` | Display names treated as your own when cleaning contact names |
+| `OWNER_PHONES` | empty | Comma-separated self phone numbers excluded from phone recovery |
+| `LOG_LEVEL` | `warn` | Shared pino logger level |
+| `BACKFILL_LIMIT` | `100` | Chats checked for baseline profiling at startup |
+| `MCP_SESSION_TTL_MS` | `1800000` | Idle Streamable HTTP MCP session TTL in milliseconds |
+| `RATE_LIMIT_RPM` | `120` | Per-IP requests per minute for `/api`, `/mcp`, `/sse`, `/messages`, `/qr` and `/media`; `0` disables |
+| `STATIC_SITE_DIR` | empty | Optional directory to serve at `/`; disabled when unset |
+| `SKIP_WHATSAPP_INIT` | `false` | Skip WhatsApp socket connections for UI/API development |
+| `INSTALL_FFMPEG` | `false` | Docker build arg only. `true` installs ffmpeg for `view_media` audio → MP3 |
 
-`view_media` converts audio to MP3 with the system `ffmpeg` binary when it is on `PATH` (no extra npm dependency). Without ffmpeg, the original WhatsApp audio format (OGG/Opus or M4A) is returned instead. The bundled Dockerfile does not install ffmpeg.
-
----
-
-## Project Structure
-
-```text
-├── public/                 # Static Contact Intelligence CRM frontend (HTML, CSS, vanilla JS)
-├── src/
-│   ├── config.ts           # Environment configuration & storage path resolution
-│   ├── types.ts            # Shared domain & SQLite row TypeScript types
-│   ├── middleware/auth.ts  # Optional constant-time API key middleware
-│   ├── db/                 # Modular SQLite schema, migrations, accounts, messages, cleanup
-│   ├── whatsapp/           # Message/JID parser & multi-account Baileys socket manager
-│   ├── profiles/           # Writing-DNA metrics & profile enrichment/merge service
-│   ├── mcp/                # MCP server factory, formatters, and grouped tool handlers
-│   ├── routes/             # REST & SSE HTTP routes (accounts, profiles, QR viewer)
-│   ├── server.ts           # Express app + Streamable HTTP / SSE MCP transports
-│   └── index.ts            # Entrypoint with graceful shutdown
-├── tests/                  # Node.js native test suite (parser, metrics, DB/profiles, auth)
-├── deploy/                 # systemd unit template for Linux servers
-├── Dockerfile              # Multi-stage production container image
-└── docker-compose.yml      # Single-command self-hosting stack
-```
-
----
-
-## Testing & Verification
+## Testing
 
 ```bash
-npm run typecheck
-npm run build
-npm test
+npm run typecheck && npm run build && npm test
 ```
 
-If you expose the CRM UI while `API_KEY` is enabled, append `?api_key=YOUR_API_KEY` on initial load in `/profiles` to store it in `sessionStorage` for subsequent API and SSE calls.
-
----
+Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, auth, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting and HTTP hardening. CI runs the same commands on Node 20 and 22.
 
 ## Disclaimer
 
-This project uses the community `@whiskeysockets/baileys` library to interface with WhatsApp Web's multi-device protocol. It is not affiliated with, endorsed by, or officially supported by WhatsApp or Meta. Protect your `STORAGE_DIR` and enable `API_KEY` whenever exposing the server beyond localhost or a private VPN.
+This project uses the community `@whiskeysockets/baileys` library to talk to WhatsApp Web's multi-device protocol. It is not affiliated with or endorsed by WhatsApp or Meta. Keep `STORAGE_DIR` private and set `API_KEY` whenever the server is reachable beyond localhost. Use it at your own risk.
 
 ## License
 

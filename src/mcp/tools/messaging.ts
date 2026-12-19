@@ -4,7 +4,7 @@ import { z } from 'zod';
 import {
   getAllChatHistories,
   getChatHistory,
-  getDatabase,
+  getMessageById,
   getRecentMessagesFeed,
   getUnreadMessages,
   listRecentChats,
@@ -16,11 +16,11 @@ import { getProfileByJid, toCompactSummary } from '../../profiles/index.js';
 import {
   downloadAndSaveMedia,
   requestChatHistory,
+  sendWhatsAppMedia,
   sendWhatsAppReaction,
   sendWhatsAppMessage,
 } from '../../whatsapp/index.js';
 import { convertAudioToMp3 } from '../../whatsapp/mp3.js';
-import type { ChatMessage } from '../../types.js';
 import { buildViewMediaContent, type ViewableMediaType } from '../media.js';
 import {
   errorToolResult,
@@ -31,6 +31,7 @@ import {
   type McpToolContext,
 } from '../formatters.js';
 
+import { logger } from '../../logger.js';
 const VIEWABLE_MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document', 'sticker']);
 
 export function registerMessagingTools(server: McpServer, ctx: McpToolContext): void {
@@ -122,7 +123,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
             chat.jid,
             effectiveLimit,
             acctId === 'all' ? chat.account_id : acctId
-          ).catch((e) => console.warn('[mcp] Background history request failed:', e));
+          ).catch((e) => logger.warn({ err: e }, '[mcp] Background history request failed:'));
         }
 
         const profileSummary = chat.jid
@@ -233,20 +234,44 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
 
   server.tool(
     'search_messages',
-    'Searches message text and sender names across all WhatsApp chats and groups for matching keywords.',
+    'Searches message text and sender names with SQLite FTS5. Supports optional chat, from_me, after and before filters.',
     {
       query: z.string().describe('Search query (keyword, phrase, or sender name)'),
       limit: z.number().optional().default(30).describe('Max results to return (default: 30)'),
+      chat: z
+        .string()
+        .optional()
+        .describe('Restrict to a contact name, group title, phone number, or JID (includes merged JIDs)'),
+      from_me: z.boolean().optional().describe('Only messages sent by you (true) or received (false)'),
+      after: z
+        .union([z.string(), z.number()])
+        .optional()
+        .describe('Only messages at or after this ISO date or Unix millisecond timestamp'),
+      before: z
+        .union([z.string(), z.number()])
+        .optional()
+        .describe('Only messages at or before this ISO date or Unix millisecond timestamp'),
       account: ctx.accountParam,
     },
-    async ({ query, limit, account }) => {
+    async ({ query, limit, chat, from_me, after, before, account }) => {
       try {
         const acctId = ctx.resolveAcct(account);
         const effectiveLimit = Math.min(Math.max(1, limit || 30), 100);
-        const rows = searchMessages(query, effectiveLimit, acctId);
+        const rows = searchMessages(query, effectiveLimit, acctId, {
+          chat,
+          from_me,
+          after,
+          before,
+        });
         const reactionSummaries = getReactionSummaries(rows);
         return jsonToolResult({
           query,
+          filters: {
+            chat: chat ?? null,
+            from_me: from_me ?? null,
+            after: after ?? null,
+            before: before ?? null,
+          },
           matches_count: rows.length,
           messages: rows.map((r) => formatMessageForMcp(r, r.chat_name, reactionSummaries)),
         });
@@ -261,10 +286,15 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
     'Downloads and decrypts media (image, audio, voice note, video, document) from WhatsApp for a specific message ID.',
     {
       message_id: z.string().describe('The ID of the message containing media'),
+      account: ctx.accountParam,
     },
-    async ({ message_id }) => {
+    async ({ message_id, account }) => {
       try {
-        const result = await downloadAndSaveMedia(message_id);
+        const acctId = ctx.resolveAcct(account);
+        const result = await downloadAndSaveMedia(
+          message_id,
+          acctId === 'all' ? undefined : acctId
+        );
         return jsonToolResult(result);
       } catch (err) {
         return errorToolResult('Error downloading media', err);
@@ -281,22 +311,16 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
     },
     async ({ message_id, account }) => {
       try {
-        const db = getDatabase();
-        const row = db
-          .prepare('SELECT * FROM messages WHERE id = ?')
-          .get(message_id) as ChatMessage | undefined;
+        const acctId = ctx.resolveAcct(account);
+        const row = getMessageById(message_id, acctId === 'all' ? undefined : acctId);
         if (!row) {
-          throw new Error(`Message "${message_id}" was not found in the local message database.`);
-        }
-
-        const rowAccountId = row.account_id || 'default';
-        if (account && account.trim().toLowerCase() !== 'all') {
-          const acct = ctx.resolveAcct(account);
-          if (acct !== rowAccountId) {
+          const elsewhere = getMessageById(message_id);
+          if (elsewhere) {
             throw new Error(
-              `Message "${message_id}" belongs to WhatsApp account "${rowAccountId}", not "${acct}".`
+              `Message "${message_id}" belongs to WhatsApp account "${elsewhere.account_id || 'default'}", not "${acctId}".`
             );
           }
+          throw new Error(`Message "${message_id}" was not found in the local message database.`);
         }
 
         const formatted = formatMessageForMcp(row);
@@ -304,7 +328,8 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           throw new Error('This message has no downloadable media attachment.');
         }
 
-        const downloaded = await downloadAndSaveMedia(message_id);
+        const rowAccountId = row.account_id || 'default';
+        const downloaded = await downloadAndSaveMedia(message_id, rowAccountId);
         if (!downloaded.success || !downloaded.filePath) {
           throw new Error(downloaded.error || 'Media download failed');
         }
@@ -324,7 +349,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
             fileName = `${message_id}.mp3`;
             convertedToMp3 = true;
           } else if (mp3.error) {
-            console.warn(`[mcp] MP3 conversion unavailable for ${message_id}: ${mp3.error}`);
+            logger.warn(`[mcp] MP3 conversion unavailable for ${message_id}: ${mp3.error}`);
           }
         }
 
@@ -332,7 +357,10 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         if (!fileSize) fileSize = buffer.length;
         const info = formatted.media_info || {};
         const mediaUrl =
-          formatted.media_url || `${getPublicUrl()}/media/${encodeURIComponent(message_id)}`;
+          formatted.media_url ||
+          `${getPublicUrl()}/media/${encodeURIComponent(
+            message_id
+          )}?account_id=${encodeURIComponent(rowAccountId)}`;
 
         const content = buildViewMediaContent(
           {
@@ -371,7 +399,11 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
     },
     async ({ message_id, emoji, account }) => {
       try {
-        const result = await sendWhatsAppReaction(message_id, emoji, account);
+        const targetAcct = ctx.resolveAcct(account);
+        if (targetAcct === 'all') {
+          throw new Error('send_reaction needs a specific account, not "all".');
+        }
+        const result = await sendWhatsAppReaction(message_id, emoji, targetAcct);
         return jsonToolResult({
           status: result.removed ? 'reaction_removed' : 'reaction_sent',
           account_id: result.accountId,
@@ -397,22 +429,105 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           'Recipient phone number (e.g. "+15551234567"), group title, contact name, or JID'
         ),
       text: z.string().describe('Message content text to send'),
+      reply_to_message_id: z
+        .string()
+        .optional()
+        .describe('Optional message id in the same chat to quote as a reply'),
       account: ctx.accountParam,
     },
-    async ({ recipient_number, text, account }) => {
+    async ({ recipient_number, text, reply_to_message_id, account }) => {
       try {
-        const targetAcct =
-          account && account.toLowerCase() !== 'all' ? account : ctx.pinnedAccount;
-        const result = await sendWhatsAppMessage(recipient_number, text, targetAcct);
+        const targetAcct = ctx.resolveAcct(account);
+        if (targetAcct === 'all') {
+          throw new Error('send_whatsapp_message needs a specific account, not "all".');
+        }
+        const result = await sendWhatsAppMessage(
+          recipient_number,
+          text,
+          targetAcct,
+          reply_to_message_id
+        );
         return jsonToolResult({
           status: 'sent',
           account_id: result.accountId,
           message_id: result.messageId,
           recipient: result.recipient,
+          reply_to_message_id: result.replyToMessageId,
           timestamp: safeIsoDate(result.timestamp) || new Date().toISOString(),
         });
       } catch (err) {
         return errorToolResult('Failed to send WhatsApp message', err);
+      }
+    }
+  );
+
+  server.tool(
+    'send_media',
+    'Sends an image, video, audio or document from a local file path or http(s) URL. Supports captions, voice notes (ptt), documents, and quoted replies.',
+    {
+      recipient_number: z
+        .string()
+        .describe('Recipient phone number, group title, contact name, or JID'),
+      media_type: z
+        .enum(['image', 'video', 'audio', 'document'])
+        .describe('Kind of WhatsApp media to send'),
+      source: z
+        .string()
+        .describe('Local file path or http(s) URL for the media (maximum 25 MB)'),
+      caption: z.string().optional().describe('Optional caption (not supported for audio)'),
+      file_name: z.string().optional().describe('File name shown for document attachments'),
+      mimetype: z
+        .string()
+        .optional()
+        .describe('Optional MIME type; inferred from headers or file extension when omitted'),
+      ptt: z.boolean().optional().describe('Send audio as a WhatsApp voice note'),
+      reply_to_message_id: z
+        .string()
+        .optional()
+        .describe('Optional message id in the same chat to quote as a reply'),
+      account: ctx.accountParam,
+    },
+    async ({
+      recipient_number,
+      media_type,
+      source,
+      caption,
+      file_name,
+      mimetype,
+      ptt,
+      reply_to_message_id,
+      account,
+    }) => {
+      try {
+        const targetAcct = ctx.resolveAcct(account);
+        if (targetAcct === 'all') {
+          throw new Error('send_media needs a specific account, not "all".');
+        }
+        const result = await sendWhatsAppMedia({
+          recipientIdentifier: recipient_number,
+          mediaType: media_type,
+          source,
+          caption,
+          fileName: file_name,
+          mimetype,
+          ptt,
+          replyToMessageId: reply_to_message_id,
+          accountIdentifier: targetAcct,
+        });
+        return jsonToolResult({
+          status: 'sent',
+          account_id: result.accountId,
+          message_id: result.messageId,
+          recipient: result.recipient,
+          media_type: result.mediaType,
+          mimetype: result.mimetype,
+          file_size: result.fileSize,
+          file_name: result.fileName,
+          reply_to_message_id: result.replyToMessageId,
+          timestamp: safeIsoDate(result.timestamp) || new Date().toISOString(),
+        });
+      } catch (err) {
+        return errorToolResult('Failed to send WhatsApp media', err);
       }
     }
   );

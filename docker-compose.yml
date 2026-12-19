@@ -1,6 +1,9 @@
 services:
   whatsapp-mcp:
-    build: .
+    build:
+      context: .
+      args:
+        INSTALL_FFMPEG: ${INSTALL_FFMPEG:-false}
     container_name: whatsapp-mcp
     restart: unless-stopped
     ports:
@@ -17,5 +20,8 @@ services:
       OWNER_NAMES: ${OWNER_NAMES:-Me}
       OWNER_PHONES: ${OWNER_PHONES:-}
       LOG_LEVEL: ${LOG_LEVEL:-warn}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      STATIC_SITE_DIR: ${STATIC_SITE_DIR:-}
+      MCP_SESSION_TTL_MS: ${MCP_SESSION_TTL_MS:-1800000}
     volumes:
       - ./data:/data

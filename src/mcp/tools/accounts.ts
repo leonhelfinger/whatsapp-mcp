@@ -19,13 +19,15 @@ import {
 export function registerAccountTools(server: McpServer, ctx: McpToolContext): void {
   server.tool(
     'list_whatsapp_accounts',
-    'Lists all connected or configured WhatsApp accounts, their labels, phone numbers, connection states, and account-scoped MCP URLs.',
+    'Lists all connected or configured WhatsApp accounts, their labels, phone numbers, connection states, and the one shared MCP/SSE URL. Pass the account parameter to any tool to choose an account.',
     {},
     async () => {
       const accounts = listWhatsAppAccountStatuses();
       const baseUrl = getPublicUrl();
       return jsonToolResult({
-        default_account_for_this_session: ctx.pinnedAccount || resolveAccountIdFromDb(),
+        mcp_url: `${baseUrl}/mcp`,
+        sse_url: `${baseUrl}/sse`,
+        primary_account_id: resolveAccountIdFromDb(),
         count: accounts.length,
         accounts: accounts.map((a) => ({
           account_id: a.accountId,
@@ -37,9 +39,8 @@ export function registerAccountTools(server: McpServer, ctx: McpToolContext): vo
           phone_number: a.phoneNumber,
           has_pending_qr: Boolean(a.qrCode),
           last_connected: safeIsoDate(a.lastConnectedTime),
-          mcp_url: `${baseUrl}/mcp/${a.accountId}`,
-          sse_url: `${baseUrl}/sse/${a.accountId}`,
         })),
+        usage: 'All accounts use the same URL. Pass account (id, label or phone number) to a tool; read tools accept "all".',
       });
     }
   );
@@ -52,8 +53,10 @@ export function registerAccountTools(server: McpServer, ctx: McpToolContext): vo
     },
     async ({ account }) => {
       try {
-        const targetAcct =
-          account && account.toLowerCase() !== 'all' ? account : ctx.pinnedAccount;
+        const targetAcct = ctx.resolveAcct(account);
+        if (targetAcct === 'all') {
+          throw new Error('sync_whatsapp_data needs a specific account, not "all".');
+        }
         const syncedCount = await syncGroups(targetAcct);
         return jsonToolResult({
           status: 'success',
@@ -82,8 +85,10 @@ export function registerAccountTools(server: McpServer, ctx: McpToolContext): vo
     },
     async ({ chat_identifier, count, account }) => {
       try {
-        const targetAcct =
-          account && account.toLowerCase() !== 'all' ? account : ctx.pinnedAccount;
+        const targetAcct = ctx.resolveAcct(account);
+        if (targetAcct === 'all') {
+          throw new Error('sync_chat_history needs a specific account, not "all".');
+        }
         const result = await requestChatHistory(chat_identifier, count || 50, targetAcct);
         return jsonToolResult(result);
       } catch (err) {
@@ -105,8 +110,10 @@ export function registerAccountTools(server: McpServer, ctx: McpToolContext): vo
     },
     async ({ count_per_chat, account }) => {
       try {
-        const targetAcct =
-          account && account.toLowerCase() !== 'all' ? account : ctx.pinnedAccount;
+        const targetAcct = ctx.resolveAcct(account);
+        if (targetAcct === 'all') {
+          throw new Error('sync_all_chats_history needs a specific account, not "all".');
+        }
         const result = await syncAllChatsHistory(count_per_chat || 20, targetAcct);
         return jsonToolResult(result);
       } catch (err) {
@@ -122,9 +129,8 @@ export function registerAccountTools(server: McpServer, ctx: McpToolContext): vo
       account: ctx.accountParam,
     },
     async ({ account }) => {
-      const targetAcct =
-        account && account.toLowerCase() !== 'all' ? account : ctx.pinnedAccount;
-      const status = getWhatsAppStatus(targetAcct);
+      const targetAcct = ctx.resolveAcct(account);
+      const status = getWhatsAppStatus(targetAcct === 'all' ? undefined : targetAcct);
       const allAccounts = listWhatsAppAccountStatuses();
       return jsonToolResult({
         account_id: status.accountId,

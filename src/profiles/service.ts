@@ -24,6 +24,7 @@ import {
   isTrivialMessage,
 } from './metrics.js';
 
+import { logger } from '../logger.js';
 export const profileEvents = new EventEmitter();
 profileEvents.setMaxListeners(100);
 
@@ -237,6 +238,114 @@ export function enrichProfileForUi(
   };
 }
 
+interface ProfileAggregateRow {
+  account_id: string;
+  chat_jid: string;
+  text: string | null;
+  timestamp: number;
+  from_me: number;
+  sender_name: string | null;
+  total: number;
+  mine: number;
+  theirs: number;
+  rn: number;
+}
+
+/**
+ * Batched equivalent of enrichProfileForUi(profile, false): one window-function
+ * query produces per-chat counts plus the latest message for every profile,
+ * instead of two queries per profile. Kept for list views where monthly activity
+ * is not needed.
+ */
+export function enrichProfilesForUi(profiles: ContactProfile[]): ContactProfile[] {
+  if (profiles.length === 0) return [];
+  const db = getDatabase();
+  const accountIds = Array.from(new Set(profiles.map((p) => p.account_id || 'default')));
+  const accountPlaceholders = accountIds.map(() => '?').join(',');
+
+  const rows = db
+    .prepare(`
+      SELECT
+        account_id,
+        chat_jid,
+        text,
+        timestamp,
+        from_me,
+        sender_name,
+        COUNT(*) OVER (PARTITION BY account_id, chat_jid) AS total,
+        SUM(CASE WHEN from_me = 1 THEN 1 ELSE 0 END) OVER (PARTITION BY account_id, chat_jid) AS mine,
+        SUM(CASE WHEN from_me = 0 THEN 1 ELSE 0 END) OVER (PARTITION BY account_id, chat_jid) AS theirs,
+        ROW_NUMBER() OVER (
+          PARTITION BY account_id, chat_jid ORDER BY timestamp DESC, rowid DESC
+        ) AS rn
+      FROM messages
+      WHERE account_id IN (${accountPlaceholders})
+    `)
+    .all(...accountIds) as ProfileAggregateRow[];
+
+  const indicesByAccountJid = new Map<string, number[]>();
+  profiles.forEach((profile, index) => {
+    const accountId = profile.account_id || 'default';
+    for (const jid of getAllJidsForProfile(profile, accountId)) {
+      const key = `${accountId}\u0000${jid}`;
+      const list = indicesByAccountJid.get(key);
+      if (list) list.push(index);
+      else indicesByAccountJid.set(key, [index]);
+    }
+  });
+
+  const aggregates = new Map<
+    number,
+    { total: number; mine: number; theirs: number; latest?: ProfileAggregateRow }
+  >();
+
+  for (const row of rows) {
+    if (Number(row.rn) !== 1) continue;
+    const indices = indicesByAccountJid.get(`${row.account_id}\u0000${row.chat_jid}`);
+    if (!indices) continue;
+    for (const index of indices) {
+      const aggregate = aggregates.get(index) || { total: 0, mine: 0, theirs: 0 };
+      aggregate.total += Number(row.total) || 0;
+      aggregate.mine += Number(row.mine) || 0;
+      aggregate.theirs += Number(row.theirs) || 0;
+      if (!aggregate.latest || Number(row.timestamp) > Number(aggregate.latest.timestamp)) {
+        aggregate.latest = row;
+      }
+      aggregates.set(index, aggregate);
+    }
+  }
+
+  return profiles.map((profile, index) => {
+    const aggregate = aggregates.get(index);
+    const total = aggregate?.total || 0;
+    const mine = aggregate?.mine || 0;
+    const theirs = aggregate?.theirs || 0;
+    const latest = aggregate?.latest;
+    const lastTs = latest?.timestamp ? Number(latest.timestamp) : profile.last_analyzed_msg_ts || null;
+    const closenessScore = computeClosenessScore({
+      total,
+      mine,
+      theirs,
+      lastTs,
+      isGroup: profile.is_group,
+    });
+
+    let preview: string | null = latest?.text ? String(latest.text) : null;
+    if (preview && latest?.from_me) {
+      preview = `You: ${preview}`;
+    } else if (preview && profile.is_group && latest?.sender_name) {
+      preview = `${latest.sender_name}: ${preview}`;
+    }
+
+    return {
+      ...profile,
+      closeness_score: closenessScore,
+      last_message_preview: preview,
+      last_active_time: lastTs,
+    };
+  });
+}
+
 export function resolveAndGetProfile(identifier: string, accountId?: string): ContactProfile | null {
   const trimmed = (identifier || '').trim();
   if (!trimmed) return null;
@@ -340,7 +449,7 @@ export function listProfiles(options?: {
     });
   }
 
-  const enriched = profiles.map((p) => enrichProfileForUi(p, false));
+  const enriched = enrichProfilesForUi(profiles);
   enriched.sort((a, b) => (b.last_active_time || 0) - (a.last_active_time || 0));
   return enriched.slice(0, limit);
 }
@@ -815,13 +924,14 @@ export function notifyNewMessageForProfiling(msg: ChatMessage): void {
           pending_new_messages: (existing?.pending_new_messages || 0) + count,
           needs_ai_refresh: true,
         });
-        console.log(`[profiles:${accountId}] Auto-updated ${jid} (${count} new msgs)`);
+        logger.info(`[profiles:${accountId}] Auto-updated ${jid} (${count} new msgs)`);
       } catch (err) {
-        console.warn(`[profiles:${accountId}] Auto-update failed for ${jid}:`, err);
+        logger.warn({ err: err }, `[profiles:${accountId}] Auto-update failed for ${jid}:`);
       }
     }, DEBOUNCE_MS);
 
     pendingTimers.set(key, timer);
+    timer.unref?.();
   }
 }
 
@@ -865,7 +975,7 @@ export function backfillTopProfiles(
     }
   }
 
-  console.log(
+  logger.info(
     `[profiles] Backfill complete: ${created} created/updated across ${topChats.length} active chats.`
   );
   return { created, total_checked: topChats.length };

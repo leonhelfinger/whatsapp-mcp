@@ -2,6 +2,7 @@ import { getOwnerNames, getOwnerPhones } from '../config.js';
 import { listWhatsAppAccounts } from './accounts.js';
 import { getDatabase } from './connection.js';
 
+import { logger } from '../logger.js';
 function collectKnownOwnerPhones(explicitPhones?: string[]): Set<string> {
   const set = new Set<string>(getOwnerPhones());
   if (explicitPhones) {
@@ -151,7 +152,7 @@ export function cleanupAndRecoverRealPhoneNumbers(ownerPhones?: string[]): {
   }
 
   if (chatsUpdated > 0 || profilesUpdated > 0) {
-    console.log(
+    logger.info(
       `[db] Phone cleanup: ${chatsUpdated} chats updated, ${profilesUpdated} profiles updated (${realPhonesRecovered} recovered from @lid metadata).`
     );
   }
@@ -230,7 +231,7 @@ export function cleanupCorruptedChatNames(ownerNames?: string[]): {
   }
 
   if (chatsFixed > 0 || profilesFixed > 0) {
-    console.log(
+    logger.info(
       `[db] Cleaned corrupted owner names: ${chatsFixed} chats fixed, ${profilesFixed} profiles fixed.`
     );
   }

@@ -113,12 +113,39 @@ describe('MCP tools: view_media and send_reaction', () => {
     delete process.env.STORAGE_DIR;
   });
 
-  it('registers view_media and send_reaction', async () => {
+  it('registers 23 tools including view_media, send_reaction and send_media', async () => {
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name);
-    assert.equal(names.length, 22);
+    assert.equal(names.length, 23);
     assert.ok(names.includes('view_media'));
     assert.ok(names.includes('send_reaction'));
+    assert.ok(names.includes('send_media'));
+
+    const propertiesOf = (name: string) =>
+      Object.keys(
+        (tools.find((tool) => tool.name === name)?.inputSchema.properties || {}) as Record<
+          string,
+          unknown
+        >
+      );
+    const mediaProps = propertiesOf('send_media');
+    for (const required of [
+      'recipient_number',
+      'media_type',
+      'source',
+      'caption',
+      'file_name',
+      'mimetype',
+      'ptt',
+      'reply_to_message_id',
+      'account',
+    ]) {
+      assert.ok(mediaProps.includes(required), `send_media is missing ${required}`);
+    }
+    assert.ok(propertiesOf('send_whatsapp_message').includes('reply_to_message_id'));
+    for (const filter of ['chat', 'from_me', 'after', 'before']) {
+      assert.ok(propertiesOf('search_messages').includes(filter));
+    }
   });
 
   it('view_media returns an image content block for an image message', async () => {

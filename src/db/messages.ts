@@ -1,6 +1,8 @@
 import type { ChatMessage, ChatRow, ChatSummary, MessageRow } from '../types.js';
+import { getPrimaryAccountId } from './accounts.js';
 import { getDatabase } from './connection.js';
 
+import { logger } from '../logger.js';
 function sanitizeMessage(msg: ChatMessage): ChatMessage {
   const accountId = msg.account_id || 'default';
   return {
@@ -24,13 +26,23 @@ export function saveMessage(msg: ChatMessage): void {
   const accountId = safeMsg.account_id || 'default';
 
   const insertStmt = db.prepare(`
-    INSERT OR REPLACE INTO messages (
+    INSERT INTO messages (
       id, account_id, chat_jid, sender_jid, sender_name, phone_number,
       text, timestamp, from_me, is_read, raw_json
     ) VALUES (
       @id, @account_id, @chat_jid, @sender_jid, @sender_name, @phone_number,
       @text, @timestamp, @from_me, @is_read, @raw_json
     )
+    ON CONFLICT(account_id, id) DO UPDATE SET
+      chat_jid = excluded.chat_jid,
+      sender_jid = excluded.sender_jid,
+      sender_name = excluded.sender_name,
+      phone_number = excluded.phone_number,
+      text = excluded.text,
+      timestamp = excluded.timestamp,
+      from_me = excluded.from_me,
+      is_read = excluded.is_read,
+      raw_json = excluded.raw_json
   `);
 
   const updateChatStmt = db.prepare(`
@@ -72,13 +84,23 @@ export function saveMessagesBatch(msgs: ChatMessage[]): number {
   const db = getDatabase();
 
   const insertStmt = db.prepare(`
-    INSERT OR REPLACE INTO messages (
+    INSERT INTO messages (
       id, account_id, chat_jid, sender_jid, sender_name, phone_number,
       text, timestamp, from_me, is_read, raw_json
     ) VALUES (
       @id, @account_id, @chat_jid, @sender_jid, @sender_name, @phone_number,
       @text, @timestamp, @from_me, @is_read, @raw_json
     )
+    ON CONFLICT(account_id, id) DO UPDATE SET
+      chat_jid = excluded.chat_jid,
+      sender_jid = excluded.sender_jid,
+      sender_name = excluded.sender_name,
+      phone_number = excluded.phone_number,
+      text = excluded.text,
+      timestamp = excluded.timestamp,
+      from_me = excluded.from_me,
+      is_read = excluded.is_read,
+      raw_json = excluded.raw_json
   `);
 
   const updateChatStmt = db.prepare(`
@@ -110,7 +132,7 @@ export function saveMessagesBatch(msgs: ChatMessage[]): number {
         );
         count++;
       } catch (err) {
-        console.warn('[db] Skipping malformed message in batch:', err);
+        logger.warn({ err: err }, '[db] Skipping malformed message in batch:');
       }
     }
   });
@@ -231,12 +253,14 @@ export function getUnreadMessages(
     .all(...acctParams, limit) as MessageRow[];
 
   if (markAsRead && rows.length > 0) {
-    const ids = rows.map((r) => r.id);
-    const placeholders = ids.map(() => '?').join(',');
-    const updateStmt = db.prepare(`UPDATE messages SET is_read = 1 WHERE id IN (${placeholders})`);
+    const updateStmt = db.prepare(
+      'UPDATE messages SET is_read = 1 WHERE account_id = ? AND id = ?'
+    );
 
     const transaction = db.transaction(() => {
-      updateStmt.run(...ids);
+      for (const row of rows) {
+        updateStmt.run(row.account_id || 'default', row.id);
+      }
       db.prepare(`
         UPDATE chats SET unread_count = (
           SELECT COUNT(*) FROM messages
@@ -250,6 +274,29 @@ export function getUnreadMessages(
   }
 
   return rows;
+}
+
+/**
+ * Look up one message. With an account, the composite key is exact.
+ * Without one, prefer the primary account and fall back to the latest match.
+ */
+export function getMessageById(
+  messageId: string,
+  accountId?: string | null
+): MessageRow | undefined {
+  const db = getDatabase();
+  if (accountId && accountId !== 'all') {
+    return db
+      .prepare('SELECT * FROM messages WHERE id = ? AND account_id = ?')
+      .get(messageId, accountId) as MessageRow | undefined;
+  }
+  return db
+    .prepare(
+      `SELECT * FROM messages WHERE id = ?
+       ORDER BY (account_id = ?) DESC, timestamp DESC
+       LIMIT 1`
+    )
+    .get(messageId, getPrimaryAccountId()) as MessageRow | undefined;
 }
 
 export function getChatHistory(
@@ -472,31 +519,165 @@ export function getAllChatHistories(
   return results;
 }
 
+export interface MessageSearchFilters {
+  chat?: string;
+  from_me?: boolean;
+  after?: string | number;
+  before?: string | number;
+}
+
+/** Accept an ISO date string, timestamp string or Unix ms value. */
+export function parseSearchTimestamp(value: string | number): number {
+  if (typeof value === 'number') {
+    if (Number.isFinite(value)) return Math.trunc(value);
+    throw new Error('Timestamp must be a finite Unix millisecond value.');
+  }
+
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+
+  const parsed = Date.parse(trimmed);
+  if (!Number.isNaN(parsed)) return parsed;
+  throw new Error(`Invalid timestamp "${value}". Use an ISO date or Unix milliseconds.`);
+}
+
+/**
+ * Turn arbitrary user text into a safe FTS5 phrase/prefix query. Only Unicode
+ * letters and numbers are kept, then each token is quoted, so FTS5 operators
+ * such as "-", ":", quotes, "@" and "+" can never reach the parser raw.
+ */
+export function buildFts5Query(query: string): string | null {
+  const tokens = query.match(/[\p{L}\p{N}]+/gu) || [];
+  const unique = Array.from(new Set(tokens.map((token) => token.toLowerCase()))).slice(0, 24);
+  if (unique.length === 0) return null;
+  return unique.map((token) => `"${token.replace(/"/g, '""')}"*`).join(' AND ');
+}
+
+function resolveSearchChatJids(chat: string, accountId?: string): string[] | null {
+  const db = getDatabase();
+  const trimmed = chat.trim();
+  if (!trimmed) return null;
+
+  const matched = findChat(trimmed, accountId);
+  let jid = matched?.jid || null;
+  if (!jid) {
+    if (trimmed.includes('@')) {
+      jid = trimmed;
+    } else {
+      const digits = trimmed.replace(/\D/g, '');
+      if (digits.length >= 4 && !/[a-zA-Z]/.test(trimmed)) {
+        jid = `${digits}@s.whatsapp.net`;
+      }
+    }
+  }
+  if (!jid) return null;
+
+  const jids = new Set<string>([jid]);
+  const profileAccount = matched?.account_id || (accountId && accountId !== 'all' ? accountId : undefined);
+  if (profileAccount) {
+    const profileRows = db
+      .prepare('SELECT jid, merged_jids FROM contact_profiles WHERE account_id = ?')
+      .all(profileAccount) as Array<{ jid: string; merged_jids: string | null }>;
+    for (const row of profileRows) {
+      let merged: string[] = [];
+      try {
+        merged = JSON.parse(row.merged_jids || '[]') as string[];
+      } catch {
+        merged = [];
+      }
+      const all = [row.jid, ...merged];
+      if (all.includes(jid)) {
+        for (const entry of all) jids.add(entry);
+      }
+    }
+  }
+
+  return [...jids];
+}
+
 export function searchMessages(
   query: string,
   limit: number = 30,
-  accountId?: string
+  accountId?: string,
+  filters: MessageSearchFilters = {}
 ): (ChatMessage & { chat_name: string | null; is_group: boolean })[] {
   const db = getDatabase();
-  const searchPattern = `%${query.trim()}%`;
-  const useFilter = Boolean(accountId && accountId !== 'all');
-  const acctSql = useFilter ? ' AND m.account_id = ?' : '';
-  const acctParams = useFilter ? [accountId!] : [];
+  const trimmed = query.trim();
+  if (!trimmed) return [];
 
-  const rows = db
-    .prepare(`
-      SELECT
-        m.*,
-        c.name as chat_name,
-        CASE WHEN m.chat_jid LIKE '%@g.us' THEN 1 ELSE 0 END as is_group
-      FROM messages m
-      LEFT JOIN chats c ON m.chat_jid = c.jid AND m.account_id = c.account_id
-      WHERE (LOWER(m.text) LIKE LOWER(?)
-         OR LOWER(m.sender_name) LIKE LOWER(?))${acctSql}
-      ORDER BY m.timestamp DESC
-      LIMIT ?
-    `)
-    .all(searchPattern, searchPattern, ...acctParams, limit) as FeedMessageRow[];
+  const clauses: string[] = [];
+  const params: Array<string | number> = [];
+
+  if (accountId && accountId !== 'all') {
+    clauses.push('m.account_id = ?');
+    params.push(accountId);
+  }
+  if (filters.chat !== undefined && filters.chat.trim() !== '') {
+    const jids = resolveSearchChatJids(filters.chat, accountId);
+    if (!jids || jids.length === 0) return [];
+    clauses.push(`m.chat_jid IN (${jids.map(() => '?').join(',')})`);
+    params.push(...jids);
+  }
+  if (filters.from_me !== undefined) {
+    clauses.push('m.from_me = ?');
+    params.push(filters.from_me ? 1 : 0);
+  }
+  if (filters.after !== undefined) {
+    clauses.push('m.timestamp >= ?');
+    params.push(parseSearchTimestamp(filters.after));
+  }
+  if (filters.before !== undefined) {
+    clauses.push('m.timestamp <= ?');
+    params.push(parseSearchTimestamp(filters.before));
+  }
+
+  const filterSql = clauses.length > 0 ? ` AND ${clauses.join(' AND ')}` : '';
+  const selectColumns = `
+    m.*,
+    c.name AS chat_name,
+    CASE WHEN m.chat_jid LIKE '%@g.us' THEN 1 ELSE 0 END AS is_group
+  `;
+  const joins = `
+    LEFT JOIN chats c ON m.chat_jid = c.jid AND m.account_id = c.account_id
+  `;
+
+  const ftsQuery = buildFts5Query(trimmed);
+  let rows: FeedMessageRow[] | null = null;
+
+  if (ftsQuery) {
+    try {
+      rows = db
+        .prepare(`
+          SELECT ${selectColumns}
+          FROM messages_fts
+          JOIN messages m ON m.rowid = messages_fts.rowid
+          ${joins}
+          WHERE messages_fts MATCH ?${filterSql}
+          ORDER BY m.timestamp DESC
+          LIMIT ?
+        `)
+        .all(ftsQuery, ...params, limit) as FeedMessageRow[];
+    } catch {
+      rows = null;
+    }
+  }
+
+  if (rows === null) {
+    // Fallback for a missing FTS table or a query with no searchable tokens.
+    rows = db
+      .prepare(`
+        SELECT ${selectColumns}
+        FROM messages m
+        ${joins}
+        WHERE (
+          instr(LOWER(COALESCE(m.text, '')), LOWER(?)) > 0
+          OR instr(LOWER(COALESCE(m.sender_name, '')), LOWER(?)) > 0
+        )${filterSql}
+        ORDER BY m.timestamp DESC
+        LIMIT ?
+      `)
+      .all(trimmed, trimmed, ...params, limit) as FeedMessageRow[];
+  }
 
   return rows.map((r) => ({
     ...r,
@@ -513,7 +694,15 @@ export function updateContactName(jid: string, name: string, accountId?: string)
   }
 }
 
-export function updateMessageText(id: string, text: string): void {
+export function updateMessageText(id: string, text: string, accountId?: string): void {
   const db = getDatabase();
-  db.prepare('UPDATE messages SET text = ? WHERE id = ?').run(text, id);
+  if (accountId && accountId !== 'all') {
+    db.prepare('UPDATE messages SET text = ? WHERE id = ? AND account_id = ?').run(
+      text,
+      id,
+      accountId
+    );
+  } else {
+    db.prepare('UPDATE messages SET text = ? WHERE id = ?').run(text, id);
+  }
 }

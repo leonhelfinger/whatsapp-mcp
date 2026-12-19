@@ -91,6 +91,13 @@ function getAccountLabel(acctId) {
   return found ? found.label : (acctId || 'Primary');
 }
 
+function getAccountStatus(a) {
+  if (a.connected || a.state === 'open') return { dotClass: 'open', text: 'Connected' };
+  if (a.state === 'qr_ready') return { dotClass: 'qr', text: 'Scan QR Code' };
+  if (a.state === 'connecting') return { dotClass: 'connecting', text: 'Connecting' };
+  return { dotClass: 'close', text: 'Disconnected' };
+}
+
 function avatarHtml(p, extraClass = '') {
   const name = formatFallbackName(p);
   const bg = hashColor(p.jid);
@@ -148,7 +155,8 @@ function renderAccountSwitcher() {
   if (!sel) return;
   const opts = ['<option value="all">All Accounts (' + allAccounts.length + ')</option>'];
   for (const a of allAccounts) {
-    const dot = a.connected ? '🟢' : (a.state === 'qr_ready' ? '🟡' : '⚪');
+    const status = getAccountStatus(a);
+    const dot = status.dotClass === 'open' ? '🟢' : status.dotClass === 'qr' ? '🟡' : status.dotClass === 'connecting' ? '🔵' : '⚪';
     const phone = a.phoneNumber ? ' (+' + a.phoneNumber + ')' : '';
     opts.push(
       `<option value="${escapeHtml(a.accountId)}">${dot} ${escapeHtml(a.label || a.accountId)}${escapeHtml(phone)}</option>`
@@ -168,7 +176,19 @@ async function onAccountSwitch() {
 
 function openAccountsModal() {
   document.getElementById('accounts-modal').classList.add('open');
+  renderSharedMcpUrls();
   loadAccounts();
+}
+
+function renderSharedMcpUrls() {
+  const mcpUrl = document.getElementById('shared-mcp-url');
+  const sseUrl = document.getElementById('shared-sse-url');
+  if (mcpUrl) mcpUrl.textContent = location.origin + '/mcp';
+  if (sseUrl) sseUrl.textContent = location.origin + '/sse';
+}
+
+function copySharedMcpUrl() {
+  copyText(location.origin + '/mcp', 'Copied shared MCP URL!');
 }
 
 function closeAccountsModal() {
@@ -183,9 +203,10 @@ function renderAccountsModal() {
     return;
   }
   list.innerHTML = allAccounts.map(a => {
-    const dotClass = a.connected ? 'open' : (a.state === 'qr_ready' ? 'qr' : 'close');
-    const statusText = a.connected ? 'Connected' : (a.state === 'qr_ready' ? 'Scan QR Code' : (a.state || 'Disconnected'));
-    const mcpUrl = location.origin + '/mcp/' + encodeURIComponent(a.accountId);
+    const status = getAccountStatus(a);
+    const dotClass = status.dotClass;
+    const statusText = status.text;
+    const statusPillClass = dotClass === 'open' ? 'status-ok' : dotClass === 'qr' ? 'status-warn' : dotClass === 'connecting' ? 'status-connecting' : 'status-off';
     const qrHtml = a.qrCode ? `
       <div class="qr-box">
         <div style="font-size:12.5px;font-weight:600;color:var(--text-primary);">Scan with WhatsApp &rarr; Linked Devices &rarr; Link a Device</div>
@@ -201,7 +222,7 @@ function renderAccountsModal() {
               <div style="font-weight:700;font-size:14px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 ${escapeHtml(a.label || a.accountId)}
                 ${a.isPrimary ? '<span class="mini-pill" style="background:rgba(32,59,100,0.1);color:var(--accent-navy);">Primary</span>' : ''}
-                <span class="mini-pill">${escapeHtml(statusText)}</span>
+                <span class="mini-pill ${statusPillClass}">${escapeHtml(statusText)}</span>
               </div>
               <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
                 ${a.phoneNumber ? '+' + escapeHtml(a.phoneNumber) : 'Not paired yet'}${a.userName ? ' &middot; ' + escapeHtml(a.userName) : ''} &middot; ID: <code>${escapeHtml(a.accountId)}</code>
@@ -209,7 +230,6 @@ function renderAccountsModal() {
             </div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="btn btn-glass" style="padding:5px 9px;font-size:11.5px;" onclick="copyText('${escapeHtml(mcpUrl)}', 'Copied MCP URL!')">Copy MCP URL</button>
             <button class="btn btn-glass" style="padding:5px 9px;font-size:11.5px;" onclick="renameAccount('${escapeHtml(a.accountId)}', '${escapeHtml(a.label || '')}')">Rename</button>
             ${!a.isPrimary ? `<button class="btn btn-glass" style="padding:5px 9px;font-size:11.5px;" onclick="setPrimaryAccount('${escapeHtml(a.accountId)}')">Set Primary</button>` : ''}
             <button class="btn btn-glass" style="padding:5px 9px;font-size:11.5px;" onclick="reconnectAccount('${escapeHtml(a.accountId)}')">Reconnect</button>
@@ -374,8 +394,10 @@ function renderList() {
     const scoreCls = score >= 65 ? 'score-high' : score >= 35 ? 'score-mid' : 'score-low';
     const acctId = p.account_id || 'default';
     const isSelected = p.jid === selectedJid && acctId === selectedProfileAccountId;
+    const acctLabel = getAccountLabel(acctId);
     const labels = [...new Set([...(p.pinned_labels || []), ...(p.core_labels || []), ...(p.custom_tags || [])])]
       .filter(l => !(p.is_group && l.toLowerCase() === 'group'))
+      .filter(l => !(showAcctBadge && l.toLowerCase() === String(acctLabel || '').toLowerCase()))
       .slice(0, 2);
     return `
       <div class="contact-card ${isSelected ? 'active' : ''}" onclick="selectProfile('${encodeURIComponent(p.jid)}', '${encodeURIComponent(acctId)}')">
@@ -387,7 +409,7 @@ function renderList() {
           </div>
           <div class="contact-preview">${escapeHtml(p.last_message_preview || 'No recent messages')}</div>
           <div class="contact-tags-row">
-            ${showAcctBadge ? `<span class="mini-pill acct">${escapeHtml(getAccountLabel(acctId))}</span>` : ''}
+            ${showAcctBadge ? `<span class="mini-pill acct">${escapeHtml(acctLabel)}</span>` : ''}
             ${p.is_group ? '<span class="mini-pill group">Group</span>' : ''}
             ${labels.map(l => `<span class="mini-pill">${escapeHtml(l)}</span>`).join('')}
             ${p.needs_ai_refresh ? '<span class="mini-pill refresh">AI Refresh</span>' : ''}
@@ -481,17 +503,22 @@ function renderScoreRing(score) {
 
 function renderActivityChart(activity) {
   const rows = activity && activity.length ? activity : [];
+  if (!rows.length) {
+    return '<div class="chart-empty">No message activity recorded yet.</div>';
+  }
   const maxVal = Math.max(1, ...rows.map(r => Math.max(r.mine, r.theirs)));
   return `<div class="chart-wrap">
     ${rows.map(r => {
       const hMine = Math.max(4, Math.round((r.mine / maxVal) * 100));
       const hTheirs = Math.max(4, Math.round((r.theirs / maxVal) * 100));
-      return `<div class="chart-col" title="${escapeHtml(r.label)}: You ${r.mine} / Them ${r.theirs}">
+      const summary = `${r.label}: You ${r.mine} / Them ${r.theirs}`;
+      return `<div class="chart-col" title="${escapeHtml(summary)}" aria-label="${escapeHtml(summary)}">
         <div class="chart-bars">
           <div class="bar bar-mine" style="height:${hMine}%;"></div>
           <div class="bar bar-theirs" style="height:${hTheirs}%;"></div>
         </div>
         <span class="chart-label">${escapeHtml(r.label)}</span>
+        <span class="chart-counts"><span class="chart-count-mine">${r.mine}</span><span class="chart-count-theirs">${r.theirs}</span></span>
       </div>`;
     }).join('')}
   </div>`;
@@ -503,7 +530,11 @@ function renderWorkspace() {
   const acctId = p.account_id || selectedProfileAccountId || 'default';
   const displayName = formatFallbackName(p);
   const m = p.style_metrics || {};
-  const allLabels = [...new Set([...(p.pinned_labels || []), ...(p.core_labels || []), ...(p.custom_tags || [])])];
+  const showAccountBadge = allAccounts.length > 1;
+  const accountLabel = getAccountLabel(acctId);
+  const allLabels = [...new Set([...(p.pinned_labels || []), ...(p.core_labels || []), ...(p.custom_tags || [])])]
+    .filter(l => !(p.is_group && l.toLowerCase() === 'group'))
+    .filter(l => !(showAccountBadge && l.toLowerCase() === String(accountLabel || '').toLowerCase()));
 
   let tabBody = '';
   const detailIcon = t => ({ bank: '🏦', address: '📍', email: '✉️', phone: '📞', id_doc: '🪪', link: '🔗', other: '📌' }[t] || '📌');
@@ -719,7 +750,7 @@ function renderWorkspace() {
             ${phoneDisplay}
             <span>&bull;</span>
             <span>${p.is_group ? 'Group' : '1-on-1 Contact'}</span>
-            ${allAccounts.length > 1 ? `<span>&bull;</span><span class="mini-pill acct">${escapeHtml(getAccountLabel(acctId))}</span>` : ''}
+            ${showAccountBadge ? `<span>&bull;</span><span class="mini-pill acct">${escapeHtml(accountLabel)}</span>` : ''}
             ${(p.merged_jids && p.merged_jids.length) ? `<span class="mini-pill">Merged (${p.merged_jids.length + 1} IDs)</span>` : ''}
           </div>
           ${allLabels.length ? `<div class="hero-labels-row">${allLabels.map(l => `<span class="mini-pill">${escapeHtml(l)}</span>`).join('')}</div>` : ''}

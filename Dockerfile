@@ -19,6 +19,15 @@ FROM node:22-slim AS runner
 
 WORKDIR /app
 
+# Audio -> MP3 conversion (view_media) needs ffmpeg. It is optional so the
+# default image stays small; set INSTALL_FFMPEG=true to include it.
+ARG INSTALL_FFMPEG=false
+RUN if [ "$INSTALL_FFMPEG" = "true" ]; then \
+      apt-get update && \
+      apt-get install -y --no-install-recommends ffmpeg && \
+      rm -rf /var/lib/apt/lists/*; \
+    fi
+
 ENV NODE_ENV=production
 ENV PORT=8080
 ENV HOST=0.0.0.0

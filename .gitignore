@@ -15,6 +15,3 @@ media/
 
 .DS_Store
 Thumbs.db
-
-# Unrelated sibling directory in workspace
-cv-resume-builder-mcp/

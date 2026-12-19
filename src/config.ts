@@ -11,7 +11,8 @@ export interface StoragePaths {
 }
 
 export function getPort(): number {
-  return parseInt(process.env.PORT || '8080', 10);
+  const port = Number.parseInt(process.env.PORT || '8080', 10);
+  return Number.isFinite(port) && port >= 0 && port <= 65535 ? port : 8080;
 }
 
 export function getHost(): string {
@@ -29,9 +30,6 @@ export function getPublicUrl(): string {
 export function getStorageDir(): string {
   if (process.env.STORAGE_DIR?.trim()) {
     return path.resolve(process.env.STORAGE_DIR.trim());
-  }
-  if (fs.existsSync('/mnt/cloud/whatsapp-mcp')) {
-    return '/mnt/cloud/whatsapp-mcp';
   }
   return path.resolve(process.cwd(), 'data');
 }
@@ -95,6 +93,41 @@ export function getBackfillLimit(): number {
 export function isWhatsAppInitSkipped(): boolean {
   const val = (process.env.SKIP_WHATSAPP_INIT || '').trim().toLowerCase();
   return val === 'true' || val === '1';
+}
+
+/**
+ * Allowed browser origins for CORS. Unset means same-origin only (no CORS
+ * headers). Comma-separated values allow specific origins; "*" allows any.
+ */
+export function getCorsOrigin(): string[] | '*' | false {
+  const raw = (process.env.CORS_ORIGIN || '').trim();
+  if (!raw) return false;
+  const origins = raw
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (origins.includes('*')) return '*';
+  return origins.length > 0 ? origins : false;
+}
+
+/** Optional external static site directory. Unset means no static site is served. */
+export function getStaticSiteDir(): string | null {
+  const raw = process.env.STATIC_SITE_DIR?.trim();
+  return raw ? path.resolve(raw) : null;
+}
+
+/** How long an idle Streamable HTTP MCP session stays in memory. Default: 30 minutes. */
+export function getMcpSessionTtlMs(): number {
+  const ttl = Number.parseInt(process.env.MCP_SESSION_TTL_MS || '', 10);
+  return Number.isFinite(ttl) && ttl >= 1000 ? ttl : 30 * 60 * 1000;
+}
+
+/** Requests per minute, per client IP. Default 120; 0 disables rate limiting. */
+export function getRateLimitRpm(): number {
+  const raw = process.env.RATE_LIMIT_RPM;
+  if (raw === undefined || raw.trim() === '') return 120;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : 120;
 }
 
 export const PORT = getPort();

@@ -99,9 +99,19 @@
       <div class="modal-head">
         <div>
           <h3>WhatsApp Accounts</h3>
-          <div class="modal-subtitle">Connect multiple WhatsApp numbers &mdash; each gets its own live socket and scoped MCP URL.</div>
+          <div class="modal-subtitle">Connect multiple WhatsApp numbers under one MCP URL &mdash; target any account via the <code>account</code> parameter</div>
         </div>
         <button class="btn btn-glass btn-sm" onclick="closeAccountsModal()">&#10005;</button>
+      </div>
+      <div class="shared-mcp-bar">
+        <div class="shared-mcp-info">
+          <div class="shared-mcp-label">Shared MCP URL</div>
+          <div class="shared-mcp-value">
+            <code id="shared-mcp-url">/mcp</code>
+            <span class="shared-mcp-sse">SSE: <code id="shared-sse-url">/sse</code></span>
+          </div>
+        </div>
+        <button class="btn btn-primary btn-sm nowrap" onclick="copySharedMcpUrl()">Copy MCP URL</button>
       </div>
       <div class="modal-add-row">
         <input class="input" id="new-account-label" placeholder="New account label (e.g. Work, Personal 2)..." onkeydown="if(event.key==='Enter')addNewAccount()" />

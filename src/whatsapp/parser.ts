@@ -1,5 +1,6 @@
 import { normalizeMessageContent, type proto } from '@whiskeysockets/baileys';
 
+import { logger } from '../logger.js';
 export interface MessageKeyLike {
   senderPn?: string | null;
   remoteJidAlt?: string | null;
@@ -109,7 +110,7 @@ export function extractMessageText(rawMessage?: proto.IMessage | null): string {
 
     return '';
   } catch (err) {
-    console.warn('[whatsapp] extractMessageText caught error:', err);
+    logger.warn({ err: err }, '[whatsapp] extractMessageText caught error:');
     return '[Unknown Message Format]';
   }
 }

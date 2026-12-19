@@ -6,7 +6,6 @@ import { getDatabase } from '../db/index.js';
 import type { ChatMessage, FormattedMessage } from '../types.js';
 
 export interface McpToolContext {
-  pinnedAccount?: string;
   resolveAcct: (account?: string) => string;
   accountParam: z.ZodOptional<z.ZodString>;
 }
@@ -48,6 +47,7 @@ export function safeIsoDate(ts?: number | string | null): string | null {
 }
 
 interface ReactionSourceRow {
+  account_id: string | null;
   sender_jid: string | null;
   sender_name: string | null;
   from_me: number;
@@ -80,6 +80,10 @@ function parseStoredReaction(row: ReactionSourceRow): { targetId: string | null;
 
 export type ReactionSummaryMap = Map<string, NonNullable<FormattedMessage['reactions']>>;
 
+function reactionSummaryKey(accountId: string | null | undefined, messageId: string): string {
+  return `${accountId || 'default'}\u0000${messageId}`;
+}
+
 /**
  * Collapse all stored reaction events for the given messages to their current
  * state: the latest reaction per sender wins, and an empty reaction means
@@ -90,13 +94,15 @@ export function getReactionSummaries(messages: ChatMessage[]): ReactionSummaryMa
   const summaries: ReactionSummaryMap = new Map();
   if (messages.length === 0) return summaries;
 
-  const wantedIds = new Set(messages.map((message) => message.id));
+  const wantedIds = new Set(
+    messages.map((message) => reactionSummaryKey(message.account_id, message.id))
+  );
 
   try {
     const db = getDatabase();
     const rows = db
       .prepare(
-        `SELECT sender_jid, sender_name, from_me, timestamp, text, raw_json
+        `SELECT account_id, sender_jid, sender_name, from_me, timestamp, text, raw_json
            FROM messages
           WHERE text LIKE '[Reaction%' OR text LIKE '[Removed reaction%'
           ORDER BY timestamp ASC, rowid ASC`
@@ -109,11 +115,13 @@ export function getReactionSummaries(messages: ChatMessage[]): ReactionSummaryMa
     >();
     for (const row of rows) {
       const reaction = parseStoredReaction(row);
-      if (!reaction?.targetId || !wantedIds.has(reaction.targetId)) continue;
-      let bySender = latestByTarget.get(reaction.targetId);
+      if (!reaction?.targetId) continue;
+      const targetKey = reactionSummaryKey(row.account_id, reaction.targetId);
+      if (!wantedIds.has(targetKey)) continue;
+      let bySender = latestByTarget.get(targetKey);
       if (!bySender) {
         bySender = new Map();
-        latestByTarget.set(reaction.targetId, bySender);
+        latestByTarget.set(targetKey, bySender);
       }
       const senderKey = row.from_me ? 'me' : row.sender_jid || 'unknown';
       bySender.set(senderKey, { row, emoji: reaction.emoji });
@@ -204,8 +212,12 @@ export function formatMessageForMcp(
             try {
               const db = getDatabase();
               const targetRow = db
-                .prepare('SELECT sender_name, text FROM messages WHERE id = ?')
-                .get(targetId) as { sender_name: string | null; text: string | null } | undefined;
+                .prepare(
+                  'SELECT sender_name, text FROM messages WHERE id = ? AND account_id = ?'
+                )
+                .get(targetId, m.account_id || 'default') as
+                | { sender_name: string | null; text: string | null }
+                | undefined;
               if (targetRow) {
                 targetSender = targetRow.sender_name || null;
                 targetSnippet = targetRow.text ? targetRow.text.slice(0, 50) : null;
@@ -255,7 +267,11 @@ export function formatMessageForMcp(
     from_me: Boolean(m.from_me),
     media_type: mediaType,
     has_media: hasMedia,
-    media_url: hasMedia ? `${getPublicUrl()}/media/${encodeURIComponent(m.id)}` : undefined,
+    media_url: hasMedia
+      ? `${getPublicUrl()}/media/${encodeURIComponent(m.id)}?account_id=${encodeURIComponent(
+          m.account_id || 'default'
+        )}`
+      : undefined,
     poll_details: pollDetails,
     reaction_details: reactionDetails,
     media_info: mediaInfo,
@@ -265,8 +281,8 @@ export function formatMessageForMcp(
 
   if (mediaType !== 'reaction') {
     const reactions = reactionSummaries
-      ? reactionSummaries.get(m.id)
-      : getReactionSummaries([m]).get(m.id);
+      ? reactionSummaries.get(reactionSummaryKey(m.account_id, m.id))
+      : getReactionSummaries([m]).get(reactionSummaryKey(m.account_id, m.id));
     if (reactions) formatted.reactions = reactions;
   }
 
@@ -291,6 +307,11 @@ MANDATORY WORKFLOW RULES:
 
 3. VIEWING ATTACHMENTS AND REACTING:
    - Call \`view_media\` with a message id to actually see its attachment (image, sticker, voice note/audio, full video, full PDF, or document).
-   - Call \`send_reaction\` with a message id and a single emoji to react to it; pass an empty emoji string to remove your reaction.`;
+   - Call \`send_reaction\` with a message id and a single emoji to react to it; pass an empty emoji string to remove your reaction.
+   - \`send_media\` sends an image, video, audio or document from a local path or http(s) URL. Both send tools accept \`reply_to_message_id\` to quote a message from the same chat.
+
+4. ACCOUNTS:
+   - All linked WhatsApp accounts share this one MCP URL. Call \`list_whatsapp_accounts\` to see them, then pass \`account\` (account id, label, phone number, or "all" on read tools) to any tool.
+   - When \`account\` is omitted, tools use the primary account. Sending tools need one specific account.`;
 
 export type ToolRegistrar = (server: McpServer, ctx: McpToolContext) => void;
