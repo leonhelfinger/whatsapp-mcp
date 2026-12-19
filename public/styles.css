@@ -1231,3 +1231,12 @@ body.modal-open { overflow: hidden; }
 @media (min-width: 821px) {
   .followup-mobile { display: none; }
 }
+
+/* ---- browser first-run password setup ---- */
+#auth-confirm-block { margin-top: 14px; }
+.auth-hint {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--faint);
+}

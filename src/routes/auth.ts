@@ -1,10 +1,16 @@
 import express from 'express';
-import { getApiKey, getCrmAuthPassword, getCrmSessionTtlMs, isCrmAuthRequired } from '../config.js';
+import { getApiKey, getCrmSessionTtlMs } from '../config.js';
+import {
+  getCrmSessionSecret,
+  isCrmAuthRequired,
+  isCrmSetupRequired,
+  setCrmPassword,
+  verifyCrmPassword,
+} from '../middleware/crm-credentials.js';
 import { createLoginAttemptLimiter, type LoginAttemptLimiter } from '../middleware/login-attempts.js';
 import { isCrmRequestAuthenticated } from '../middleware/auth.js';
 import {
   clearCrmSessionCookie,
-  constantTimeStringEqual,
   createCrmSessionToken,
   setCrmSessionCookie,
 } from '../middleware/session.js';
@@ -44,11 +50,48 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
 
   app.get('/api/auth/session', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    if (isCrmSetupRequired()) {
+      res.json({ auth_required: false, authenticated: false, setup_required: true });
+      return;
+    }
     res.json({
-      auth_required: isCrmAuthRequired(),
+      auth_required: true,
       authenticated: isCrmRequestAuthenticated(req, getApiKey()),
     });
   });
+
+  app.post(
+    '/api/auth/setup',
+    express.json({ limit: '16kb' }),
+    express.urlencoded({ extended: false, limit: '16kb' }),
+    (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (isCrmAuthRequired()) {
+        res.status(409).json({ error: 'A workspace password is already configured. Sign in instead.' });
+        return;
+      }
+      const body = (req.body || {}) as { password?: unknown; crm_password?: unknown; confirm?: unknown };
+      const candidate =
+        typeof body.password === 'string'
+          ? body.password
+          : typeof body.crm_password === 'string'
+          ? body.crm_password
+          : '';
+      if (typeof body.confirm === 'string' && body.confirm !== candidate) {
+        res.status(400).json({ error: 'Passwords do not match.' });
+        return;
+      }
+      const result = setCrmPassword(candidate);
+      if (!result.ok) {
+        res.status(400).json({ error: result.error || 'Could not set the workspace password.' });
+        return;
+      }
+      const ttlMs = getCrmSessionTtlMs();
+      const token = createCrmSessionToken(getCrmSessionSecret(), ttlMs);
+      setCrmSessionCookie(req, res, token, ttlMs);
+      res.json({ authenticated: true, auth_required: true, setup_complete: true, expires_in_ms: ttlMs });
+    }
+  );
 
   app.post(
     '/api/auth/login',
@@ -63,8 +106,7 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
         return;
       }
 
-      const expected = getCrmAuthPassword();
-      if (!expected) {
+      if (isCrmSetupRequired()) {
         res.status(400).json({ error: 'Browser authentication is not configured.' });
         return;
       }
@@ -76,7 +118,7 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
           : typeof body.crm_password === 'string'
           ? body.crm_password
           : '';
-      const valid = candidate.length > 0 && constantTimeStringEqual(candidate, expected);
+      const valid = verifyCrmPassword(candidate);
 
       if (!valid) {
         const failure = loginLimiter.recordFailure(ip);
@@ -89,7 +131,7 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
 
       loginLimiter.reset(ip);
       const ttlMs = getCrmSessionTtlMs();
-      const token = createCrmSessionToken(expected, ttlMs);
+      const token = createCrmSessionToken(getCrmSessionSecret(), ttlMs);
       setCrmSessionCookie(req, res, token, ttlMs);
       res.json({ authenticated: true, auth_required: true, expires_in_ms: ttlMs });
     }

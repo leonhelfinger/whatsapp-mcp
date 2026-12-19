@@ -38,6 +38,7 @@ let toastTimer = null;
 
 let appStarted = false;
 let authRequired = true;
+let authSetupMode = false;
 let authSubmitting = false;
 let authLockedUntil = 0;
 let authLockTimer = null;
@@ -147,6 +148,60 @@ function getNextPath() {
   return raw;
 }
 
+function setText(id, text) {
+  const el = $(id);
+  if (el) el.textContent = text;
+}
+
+/** Switch the Auth Wall between sign-in and first-run password creation. */
+function applyAuthWallMode(mode) {
+  const setup = mode === 'setup';
+  if (authSetupMode === setup && $('auth-wall') && $('auth-wall').dataset.mode) return;
+  authSetupMode = setup;
+  const wall = $('auth-wall');
+  if (wall) wall.dataset.mode = setup ? 'setup' : 'login';
+  const card = $('auth-card');
+  if (card) card.setAttribute('aria-label', setup ? 'Create workspace password' : 'Workspace sign in');
+  setText('auth-kicker', setup ? 'First-time setup' : 'Private workspace');
+  setText('auth-heading', setup ? 'Set a workspace password.' : 'Welcome back.');
+  setText('auth-lede', setup
+    ? 'Create the password that unlocks this CRM. It is stored only on this server and never leaves your instance.'
+    : 'Enter the workspace password to open your contacts, writing profiles and message history.');
+  setText('auth-password-label-text', setup ? 'New workspace password' : 'Workspace password');
+  const secret = $('auth-secret-hint');
+  if (secret) secret.hidden = setup;
+  const confirmBlock = $('auth-confirm-block');
+  if (confirmBlock) confirmBlock.hidden = !setup;
+  const hint = $('auth-hint');
+  if (hint) hint.hidden = !setup;
+  const password = $('auth-password');
+  if (password) {
+    password.type = 'password';
+    password.placeholder = setup ? 'At least 8 characters' : '';
+    password.autocomplete = setup ? 'new-password' : 'current-password';
+    if (setup) password.value = '';
+  }
+  const confirm = $('auth-password-confirm');
+  if (confirm) {
+    confirm.type = 'password';
+    confirm.value = '';
+    confirm.autocomplete = 'new-password';
+  }
+  const safe = $('auth-safe-text');
+  if (safe) {
+    safe.innerHTML = setup
+      ? 'Stored on this server as a scrypt hash. Session cookies are <span class="mono">HttpOnly</span> and expire after 7 days.'
+      : 'Signed in on this device. <span class="mono">HttpOnly</span> session, 7-day expiry.';
+  }
+  const eye = $('auth-eye');
+  if (eye) {
+    eye.setAttribute('aria-label', 'Show password');
+    eye.setAttribute('aria-pressed', 'false');
+  }
+  updateAuthSubmit();
+}
+
+
 function setAuthError(message, warn) {
   const el = $('auth-error');
   if (!el) return;
@@ -181,7 +236,11 @@ function updateAuthSubmit() {
   } else {
     btn.disabled = authSubmitting;
     btn.classList.remove('locked');
-    label.textContent = authSubmitting ? 'Unlocking…' : 'Unlock CRM';
+    if (authSetupMode) {
+      label.textContent = authSubmitting ? 'Saving…' : 'Create password';
+    } else {
+      label.textContent = authSubmitting ? 'Unlocking…' : 'Unlock CRM';
+    }
     if (enter) enter.hidden = authSubmitting;
   }
 }
@@ -219,12 +278,15 @@ function togglePasswordVisibility() {
   const eye = $('auth-eye');
   if (!input || !eye) return;
   const show = input.type === 'password';
-  input.type = show ? 'text' : 'password';
+  for (const field of [input, $('auth-password-confirm')]) {
+    if (field) field.type = show ? 'text' : 'password';
+  }
   eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
   eye.setAttribute('aria-pressed', String(show));
 }
 
-function showAuthWall(message) {
+function showAuthWall(message, mode) {
+  if (mode === 'setup' || mode === 'login') applyAuthWallMode(mode);
   const wall = $('auth-wall');
   const app = $('app');
   const boot = $('boot');
@@ -241,9 +303,69 @@ function showAuthWall(message) {
   }, 40);
 }
 
+async function submitAuthSetup() {
+  const input = $('auth-password');
+  const confirm = $('auth-password-confirm');
+  const password = input ? input.value : '';
+  const confirmation = confirm ? confirm.value : '';
+  if (password.length < 8) {
+    setAuthError('Use at least 8 characters for the password.');
+    if (input) input.focus();
+    return;
+  }
+  if (password !== confirmation) {
+    setAuthError('Passwords do not match.');
+    if (confirm) {
+      confirm.focus();
+      confirm.select();
+    }
+    return;
+  }
+  authSubmitting = true;
+  setAuthError('');
+  updateAuthSubmit();
+  try {
+    const res = await fetch('/api/auth/setup', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password, confirm: confirmation }),
+    });
+    let data = {};
+    try { data = await res.json(); } catch {}
+    authSubmitting = false;
+    if (res.ok) {
+      if (input) input.value = '';
+      if (confirm) confirm.value = '';
+      updateAuthSubmit();
+      await enterAuthenticatedApp();
+      return;
+    }
+    updateAuthSubmit();
+    if (res.status === 409) {
+      authRequired = true;
+      applyAuthWallMode('login');
+      showAuthWall(data.error || 'A workspace password is already configured. Sign in instead.');
+      const passwordInput = $('auth-password');
+      if (passwordInput) { passwordInput.value = ''; passwordInput.focus(); }
+      return;
+    }
+    setAuthError(data.error || 'Could not create the workspace password. Try again.');
+    if (input) input.focus();
+  } catch {
+    authSubmitting = false;
+    updateAuthSubmit();
+    setAuthError('Could not reach the server. Check your connection and try again.');
+  }
+}
+
 async function onAuthSubmit(event) {
   if (event) event.preventDefault();
   if (authSubmitting) return;
+  if (authSetupMode) {
+    await submitAuthSetup();
+    return;
+  }
   if (authRemainingSeconds() > 0) return;
 
   const input = $('auth-password');
@@ -329,7 +451,8 @@ function handleAuthExpired() {
   selectedJid = null;
   selectedDetail = null;
   document.body.classList.remove('mobile-detail-open');
-  showAuthWall('Your session expired. Please sign in again.');
+  authRequired = true;
+  showAuthWall('Your session expired. Please sign in again.', 'login');
   setTimeout(() => { expiryHandled = false; }, 1500);
 }
 
@@ -363,13 +486,19 @@ async function initAuth() {
     if (!res.ok) throw new Error('Session request failed');
     const data = await res.json();
     authRequired = Boolean(data.auth_required);
+    if (data.setup_required || (!data.auth_required && !data.authenticated)) {
+      authRequired = false;
+      showAuthWall(undefined, 'setup');
+      return;
+    }
+    applyAuthWallMode('login');
     if (data.authenticated) {
       await enterAuthenticatedApp();
       return;
     }
     showAuthWall();
   } catch {
-    showAuthWall('Could not reach the server. Check your connection and reload.');
+    showAuthWall('Could not reach the server. Check your connection and reload.', 'login');
   }
 }
 

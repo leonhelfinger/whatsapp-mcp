@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type express from 'express';
-import { isCrmAuthRequired } from '../config.js';
+import { isCrmAuthRequired } from './crm-credentials.js';
 import { isValidCrmSessionCookie } from './session.js';
 
 function safeCompare(a: string, b: string): boolean {

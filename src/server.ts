@@ -15,7 +15,6 @@ import {
   getPublicUrl,
   getRateLimitRpm,
   getStaticSiteDir,
-  isCrmAuthRequired,
   isLocalPublicUrl,
   resolvePaths,
 } from './config.js';
@@ -28,6 +27,7 @@ import {
   isAuthorizedRequest,
   isCrmRequestAuthenticated,
 } from './middleware/auth.js';
+import { isCrmAuthRequired } from './middleware/crm-credentials.js';
 import { createRateLimiter } from './middleware/rate-limit.js';
 import { maskSessionId, redactUrl } from './middleware/redact.js';
 import { registerAccountRoutes, type AccountRouteOptions } from './routes/accounts.js';

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type express from 'express';
-import { getCrmAuthPassword, getCrmSessionTtlMs, getPublicUrl } from '../config.js';
+import { getCrmSessionTtlMs, getPublicUrl } from '../config.js';
+import { getCrmSessionSecret } from './crm-credentials.js';
 
 export const CRM_SESSION_COOKIE = 'wa_crm_session';
 
@@ -126,7 +127,9 @@ export function getCookie(req: express.Request, name: string): string | undefine
 
 export function getCrmSessionFromRequest(req: express.Request): CrmSessionPayload | null {
   const token = getCookie(req, CRM_SESSION_COOKIE);
-  return verifyCrmSessionToken(token, getCrmAuthPassword());
+  const secret = getCrmSessionSecret();
+  if (!secret) return null;
+  return verifyCrmSessionToken(token, secret);
 }
 
 export function isValidCrmSessionCookie(req: express.Request): boolean {
