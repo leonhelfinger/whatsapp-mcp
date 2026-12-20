@@ -343,6 +343,14 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   // without a cookie so the Auth Wall can render.
   registerAuthRoutes(app);
 
+  // A static site's public media (for example /media/hero.webp) must not
+  // collide with message media at /media/:messageId. Serve only files that
+  // exist under the site's media directory, then fall through to the
+  // authenticated message media handler for everything else.
+  if (siteDir && existsSync(siteDir)) {
+    app.use('/media', express.static(path.join(siteDir, 'media')));
+  }
+
   const crmAccess = createCrmAccessMiddleware(apiKey);
   app.use('/api', crmAccess);
   app.use('/media', crmAccess);

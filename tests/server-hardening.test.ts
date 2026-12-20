@@ -290,6 +290,33 @@ describe('server HTTP hardening', () => {
     }
   });
 
+  it('serves static-site media before the authenticated message media route', async () => {
+    const siteDir = path.join(tmpDir, 'external-site-with-media');
+    fs.mkdirSync(path.join(siteDir, 'media'), { recursive: true });
+    fs.writeFileSync(path.join(siteDir, 'index.html'), '<!doctype html><title>site with media</title>');
+    fs.writeFileSync(path.join(siteDir, 'media', 'hero.webp'), Buffer.from('hero-image-bytes'));
+
+    const previousCrmPassword = process.env.CRM_PASSWORD;
+    process.env.STATIC_SITE_DIR = siteDir;
+    process.env.CRM_PASSWORD = 'test-crm-password';
+    try {
+      const withSite = await listenApp(createServerApp());
+      extraServers.push(withSite.server);
+
+      const landingMedia = await fetch(`${withSite.base}/media/hero.webp`);
+      assert.equal(landingMedia.status, 200);
+      assert.deepEqual(Buffer.from(await landingMedia.arrayBuffer()), Buffer.from('hero-image-bytes'));
+
+      const unknownMedia = await fetch(`${withSite.base}/media/not-in-site`);
+      assert.equal(unknownMedia.status, 401);
+      await unknownMedia.arrayBuffer();
+    } finally {
+      if (previousCrmPassword === undefined) delete process.env.CRM_PASSWORD;
+      else process.env.CRM_PASSWORD = previousCrmPassword;
+      delete process.env.STATIC_SITE_DIR;
+    }
+  });
+
   it('does not expose the Express x-powered-by header', async () => {
     const response = await fetch(`${base}/health`);
     assert.equal(response.headers.get('x-powered-by'), null);
