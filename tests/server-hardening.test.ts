@@ -276,15 +276,22 @@ describe('server HTTP hardening', () => {
     await withoutSite.arrayBuffer();
 
     const siteDir = path.join(tmpDir, 'external-site');
-    fs.mkdirSync(siteDir, { recursive: true });
+    fs.mkdirSync(path.join(siteDir, 'en'), { recursive: true });
     fs.writeFileSync(path.join(siteDir, 'index.html'), '<!doctype html><title>external site</title>');
+    fs.writeFileSync(path.join(siteDir, 'en', 'index.html'), '<!doctype html><title>external locale</title>');
     process.env.STATIC_SITE_DIR = siteDir;
     try {
       const withSite = await listenApp(createServerApp());
       extraServers.push(withSite.server);
       const response = await fetch(`${withSite.base}/`, { headers: { accept: 'text/html' } });
       assert.match(response.headers.get('content-type') || '', /text\/html/);
+      assert.equal(response.headers.get('cache-control'), 'public, max-age=0, no-transform');
       assert.match(await response.text(), /external site/);
+
+      const localeResponse = await fetch(`${withSite.base}/en/`, { headers: { accept: 'text/html' } });
+      assert.equal(localeResponse.status, 200);
+      assert.equal(localeResponse.headers.get('cache-control'), 'public, max-age=0, no-transform');
+      await localeResponse.arrayBuffer();
     } finally {
       delete process.env.STATIC_SITE_DIR;
     }

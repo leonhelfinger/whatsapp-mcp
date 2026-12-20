@@ -421,6 +421,9 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
     // Browser visits get the static site copied to ./site; JSON clients still
     // receive the status payload below.
     if (siteIndex && existsSync(siteIndex) && req.accepts(['html', 'json']) === 'html') {
+      // no-transform keeps Cloudflare from injecting its Web Analytics beacon
+      // into landing HTML, where a blocked beacon logs an SRI console error.
+      res.setHeader('Cache-Control', 'public, max-age=0, no-transform');
       res.sendFile(siteIndex);
       return;
     }
@@ -514,7 +517,15 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   // Optional external static site (STATIC_SITE_DIR), registered last so the
   // MCP, API and CRM routes above always win.
   if (siteDir && existsSync(siteDir)) {
-    app.use(express.static(siteDir));
+    app.use(
+      express.static(siteDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'public, max-age=0, no-transform');
+          }
+        },
+      })
+    );
   }
 
   return app;
