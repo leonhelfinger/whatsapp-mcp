@@ -211,6 +211,13 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 | `SKIP_WHATSAPP_INIT` | `false` | Skip WhatsApp socket connections for UI/API development |
 | `INSTALL_FFMPEG` | `false` | Docker build arg only. `true` installs ffmpeg for `view_media` audio → MP3 |
 
+## Troubleshooting
+
+- **An account shows `open` but `send_whatsapp_message` returns `bad-request`.** The WebSocket is connected but Baileys 6.7.24 cannot fetch a Signal session for a new recipient on LID-enabled accounts. Upgrade to `@whiskeysockets/baileys` `^7.3.0` (the current dependency), restart, and retry — no re-pairing or recipient reformatting is needed.
+- **An account is stuck `connecting` after the upgrade with `AuthFileCorruptError`.** The server moves its corrupt auth directory to `auth_info.corrupt-<timestamp>` and starts fresh QR pairing.
+
+See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) for the exact log signatures, self-send verification, backup commands and manual recovery steps.
+
 ## Testing
 
 ```bash

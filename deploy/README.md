@@ -94,3 +94,12 @@ sudo systemctl restart whatsapp-mcp
 ```
 
 The SQLite database and WhatsApp auth state are kept in `STORAGE_DIR` and survive code updates and restarts.
+
+### Baileys 7.x notes
+
+The server uses `@whiskeysockets/baileys` **^7.3.0**. Baileys 6.7.24 can show an account as `open` while `send_whatsapp_message` fails with `bad-request` because its session lookup cannot handle LID-enabled recipients; 7.x resolves PN → LID and retries per device. The 7.x upgrade also needs Node 20+ and is ESM-only (this repository is already ESM).
+
+- Back up `STORAGE_DIR/accounts`, `STORAGE_DIR/auth_info` and the SQLite database before the first 7.x start. Existing auth state is migrated in place; do not re-pair a working account.
+- If an account's `creds.json` is empty or malformed, Baileys 7 raises `AuthFileCorruptError`. On startup the server moves that account's `auth_info` to `auth_info.corrupt-<timestamp>` and starts a fresh `qr_ready` state; scan the QR to pair it again. The old directory is kept as a backup.
+- Verify after upgrading by sending one message to the account's own number and checking for `status: "sent"` plus `[whatsapp:<account>] OUT` in `journalctl -u whatsapp-mcp`.
+- Full symptoms, log signatures, backup and recovery commands: [`docs/TROUBLESHOOTING.md`](../docs/TROUBLESHOOTING.md).
