@@ -122,6 +122,13 @@ export function getCurrentQr(accountIdentifier?: string): string | null {
   return runtimes.get(accountId)?.currentQr || null;
 }
 
+function isCorruptAuthStateError(err: unknown): boolean {
+  const candidate = err as { name?: unknown; message?: unknown } | null;
+  const name = typeof candidate?.name === 'string' ? candidate.name : '';
+  const message = typeof candidate?.message === 'string' ? candidate.message : '';
+  return name === 'AuthFileCorruptError' || /auth file is corrupt|unexpected end of json|unexpected token/i.test(message);
+}
+
 export async function syncGroups(accountIdentifier?: string): Promise<number> {
   const accountId = resolveAccountIdFromDb(accountIdentifier);
   const rt = runtimes.get(accountId);
@@ -534,7 +541,21 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
   rt.status.state = 'connecting';
   runtimes.set(accountId, rt);
 
-  const { state, saveCreds } = await useMultiFileAuthState(acct.auth_dir);
+  let authState;
+  try {
+    authState = await useMultiFileAuthState(acct.auth_dir);
+  } catch (err) {
+    if (!isCorruptAuthStateError(err)) throw err;
+    const backupDir = acct.auth_dir.replace(/\/+$/, '') + `.corrupt-${Date.now()}`;
+    fs.renameSync(acct.auth_dir, backupDir);
+    fs.mkdirSync(acct.auth_dir, { recursive: true });
+    logger.warn(
+      { err: err, backupDir: backupDir },
+      `[whatsapp:${accountId}] Auth state was unreadable; moved it aside. A new QR code will be generated for pairing.`
+    );
+    authState = await useMultiFileAuthState(acct.auth_dir);
+  }
+  const { state, saveCreds } = authState;
   const { version, isLatest } = await fetchLatestBaileysVersion();
   logger.info(`[whatsapp:${accountId}] Using Baileys v${version.join('.')} (latest: ${isLatest})`);
 
@@ -880,11 +901,12 @@ export async function sendWhatsAppMessage(
     : undefined;
 
   logger.info(`[whatsapp:${accountId}] Sending message to ${jid}: "${text.slice(0, 60)}"`);
-  const result = await rt.sock.sendMessage(
-    jid,
-    { text },
-    quoted ? { quoted: quoted as never } : undefined
-  );
+  const result = await rt.sock
+    .sendMessage(jid, { text }, quoted ? { quoted: quoted as never } : undefined)
+    .catch((err: unknown) => {
+      logger.error({ err: err, accountId: accountId, jid: jid }, `[whatsapp:${accountId}] Failed to send message to ${jid}:`);
+      throw err;
+    });
 
   const messageId = result?.key.id || `sent_${accountId}_${Date.now()}`;
   const now = Date.now();
@@ -980,11 +1002,12 @@ export async function sendWhatsAppMedia(
   logger.info(
     `[whatsapp:${accountId}] Sending ${input.mediaType} (${media.size} bytes) to ${jid}`
   );
-  const result = await rt.sock.sendMessage(
-    jid,
-    content,
-    quoted ? { quoted: quoted as never } : undefined
-  );
+  const result = await rt.sock
+    .sendMessage(jid, content, quoted ? { quoted: quoted as never } : undefined)
+    .catch((err: unknown) => {
+      logger.error({ err: err, accountId: accountId, jid: jid }, `[whatsapp:${accountId}] Failed to send media to ${jid}:`);
+      throw err;
+    });
 
   const messageId = result?.key.id || `sent_${accountId}_${Date.now()}`;
   const timestamp = Date.now();
