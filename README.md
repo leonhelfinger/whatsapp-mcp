@@ -3,6 +3,8 @@
 [![CI](https://github.com/leonhelfinger/whatsapp-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/leonhelfinger/whatsapp-mcp/actions/workflows/ci.yml)
 [![Node.js 20+](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)](package.json)
 [![MIT License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![M8ven Verified](https://m8ven.ai/badge/mcp/leonhelfinger-whatsapp-mcp-qdmez7?v=86f636b023a418c9ec3e77660cab6f1f&variant=verified)](https://m8ven.ai/mcp/leonhelfinger-whatsapp-mcp-qdmez7?s=readme)
+
 
 A self-hosted WhatsApp MCP server with a contact intelligence CRM. It runs on Node.js 20+, TypeScript, Express, Baileys and SQLite, and exists for two reasons: generic LLM replies sound like a stranger, and single-socket WhatsApp bridges stop working once you add a second number.
 
