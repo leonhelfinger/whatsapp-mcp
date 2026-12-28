@@ -83,6 +83,47 @@ Error: bad-request
 
 **Do not send the eight messages again while the old error is still being returned.** Reformatting the recipient will not change the result; fix the session-fetch failure first.
 
+## Phone stops showing WhatsApp notifications while the MCP bridge is connected
+
+**Symptoms**
+
+- An account reports `connected: true` / `state: "open"`, and messages still arrive in the MCP server and CRM.
+- The phone that owns the account stays silent: no notification banner, sound or vibration for new WhatsApp messages while `whatsapp-mcp` is connected.
+- Notifications come back when the service is stopped (which disconnects the linked device).
+
+**Cause**
+
+Baileys defaults `markOnlineOnConnect` to `true`. When a socket opens, Baileys sends an `available` presence update, which tells WhatsApp that the linked device is active. WhatsApp then suppresses push notifications on the phone. This is not a reconnect, read-receipt or history-sync problem.
+
+**Fix**
+
+`src/whatsapp/socket-options.ts` explicitly sets `markOnlineOnConnect: false` for every account socket, and `initWhatsAppAccount()` spreads those options into `makeWASocket()` in `src/whatsapp/manager.ts`. On connect Baileys now sends `unavailable` instead: the bridge still receives messages and the CRM still updates, but WhatsApp keeps delivering notifications to the phone.
+
+Restart the service after deploying the fix:
+
+```bash
+cd /opt/whatsapp-mcp
+git pull --ff-only
+npm run build
+systemctl restart whatsapp-mcp
+```
+
+No re-pairing is needed; do not delete or replace the account's `auth_info` directory.
+
+**Verify**
+
+1. Check that the account is still connected:
+
+   ```bash
+   curl -fsS http://127.0.0.1:8080/health
+   ```
+
+   The account should show `connected: true` and `state: "open"`.
+2. Send a WhatsApp message to the account from another phone. The phone should show the normal WhatsApp notification (banner, sound or vibration), and the message should still appear through MCP / in the CRM.
+3. If the phone is still silent, check the phone's WhatsApp notification permissions and Do Not Disturb settings before changing the bridge.
+
+Do not set `markOnlineOnConnect` back to `true` or force an `available` presence update on connect; that reintroduces the notification suppression.
+
 ## An account is stuck `connecting` after the Baileys 7 upgrade
 
 Baileys 7 throws `AuthFileCorruptError` when a `creds.json` file is empty or malformed. (Baileys 6.7 tolerated some of these files, so an already-broken account can appear newly stuck after the upgrade.)
@@ -122,3 +163,4 @@ If no `CRM_PASSWORD`/`API_KEY` is configured, the first visit to `/profiles` sho
 
 - [Baileys v7 migration guide](https://baileys.wiki/migration/v7)
 - [Baileys issue #2477 — props initialization bad-request](https://github.com/WhiskeySockets/Baileys/issues/2477)
+- [Baileys — Receive notifications in the WhatsApp app](https://github.com/WhiskeySockets/Baileys#receive-notifications-in-whatsapp-app)

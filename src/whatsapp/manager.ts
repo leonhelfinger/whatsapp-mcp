@@ -3,7 +3,6 @@ import {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
-  Browsers,
   normalizeMessageContent,
   downloadMediaMessage,
   type WASocket,
@@ -52,6 +51,7 @@ import {
   type OutboundMediaType,
 } from './outbound-media.js';
 import { resolveQuotedMessage } from './quoted.js';
+import { WHATSAPP_SOCKET_OPTIONS } from './socket-options.js';
 
 export interface AccountRuntime {
   accountId: string;
@@ -563,11 +563,7 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
     version,
     auth: state,
     logger: logger as never,
-    printQRInTerminal: false,
-    generateHighQualityLinkPreview: true,
-    browser: Browsers.ubuntu('Chrome'),
-    syncFullHistory: true,
-    shouldSyncHistoryMessage: () => true,
+    ...WHATSAPP_SOCKET_OPTIONS,
     getMessage: async (key) => {
       if (key?.id) {
         try {
