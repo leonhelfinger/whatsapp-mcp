@@ -13,7 +13,11 @@ import {
   searchMessages,
 } from '../../db/index.js';
 import { getPublicUrl } from '../../config.js';
-import { getProfileByJid, toCompactSummary } from '../../profiles/index.js';
+import {
+  getProfileByJid,
+  markProfileRefreshedAfterReply,
+  toCompactSummary,
+} from '../../profiles/index.js';
 import {
   downloadAndSaveMedia,
   requestChatHistory,
@@ -580,9 +584,18 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           messageId: result.messageId,
           detail: text.slice(0, 200),
         });
+        let profileRefreshed = false;
+        try {
+          profileRefreshed = Boolean(
+            markProfileRefreshedAfterReply(targetAcct, result.recipient)
+          );
+        } catch (err) {
+          logger.warn({ err }, '[mcp] Failed to auto-refresh profile after text reply');
+        }
         return jsonToolResult({
           status: 'sent',
           delivery_state: getMessageDeliveryState(result.accountId, result.messageId) ?? 'sent',
+          profile_refreshed: profileRefreshed,
           account_id: result.accountId,
           message_id: result.messageId,
           recipient: result.recipient,
@@ -658,9 +671,18 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           messageId: result.messageId,
           detail: caption || `[${result.mediaType}] ${result.fileName}`,
         });
+        let profileRefreshed = false;
+        try {
+          profileRefreshed = Boolean(
+            markProfileRefreshedAfterReply(targetAcct, result.recipient)
+          );
+        } catch (err) {
+          logger.warn({ err }, '[mcp] Failed to auto-refresh profile after media reply');
+        }
         return jsonToolResult({
           status: 'sent',
           delivery_state: getMessageDeliveryState(result.accountId, result.messageId) ?? 'sent',
+          profile_refreshed: profileRefreshed,
           account_id: result.accountId,
           message_id: result.messageId,
           recipient: result.recipient,

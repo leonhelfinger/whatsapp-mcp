@@ -141,8 +141,8 @@ Start with these:
 | `get_unread_messages` | Unread incoming messages plus compact contact profiles |
 | `view_media` | The actual attachment: image and audio content blocks, full text documents, complete video/PDF resources |
 | `send_reaction` | Add an emoji reaction, or clear yours with an empty emoji |
-| `send_whatsapp_message` | Send text to a contact, group or JID after fetching the writing brief |
-| `send_media` | Send an image, video, audio or document from a local path or http(s) URL, optionally quoted or as a voice note |
+| `send_whatsapp_message` | Send text to a contact, group or JID after fetching the writing brief; a successful reply auto-refreshes that chat's baseline and clears its pending AI refresh |
+| `send_media` | Send an image, video, audio or document from a local path or http(s) URL, optionally quoted or as a voice note; a successful reply also auto-refreshes that chat |
 | `wait_for_messages` | Long-poll for the next incoming message with a resumable cursor instead of repeatedly calling the history feed |
 
 <details>

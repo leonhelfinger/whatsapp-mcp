@@ -973,6 +973,39 @@ export function notifyNewMessageForProfiling(msg: ChatMessage): void {
   }
 }
 
+/**
+ * A successful MCP reply means the AI just used the latest profile and
+ * conversation context. Refresh the deterministic baseline and clear the
+ * pending AI-refresh state for that chat so the badge does not linger.
+ */
+export function markProfileRefreshedAfterReply(
+  accountId: string,
+  chatJid: string
+): ContactProfile | null {
+  const key = `${accountId}:${chatJid}`;
+  const timer = pendingTimers.get(key);
+  if (timer) clearTimeout(timer);
+  pendingTimers.delete(key);
+  pendingMessageCounts.delete(key);
+  pendingNewestMessageTimestamps.delete(key);
+
+  const { profile } = rebuildContactProfile(chatJid, {
+    markNeedsAiRefresh: false,
+    accountId,
+  });
+  if (!profile) return null;
+
+  const refreshed = upsertProfileSmartMerge({
+    account_id: accountId,
+    jid: chatJid,
+    pending_new_messages: 0,
+    needs_ai_refresh: false,
+    is_ai_update: true,
+  });
+  logger.info(`[profiles:${accountId}] Auto-refreshed profile after reply for ${chatJid}`);
+  return refreshed;
+}
+
 export function backfillTopProfiles(
   limit = 40,
   accountId?: string

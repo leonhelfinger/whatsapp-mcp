@@ -22,6 +22,24 @@ correctly stays as "waiting for AI". The sidebar badge now reads **Needs AI
 refresh** and has a tooltip explaining this. Clicking the contact row opens
 the profile; the badge itself is not an action.
 
+## After a reply
+
+After a successful MCP reply — `send_whatsapp_message` or `send_media` — the
+server now treats that chat as handled by the AI:
+
+- the chat's pending debounce timer is cancelled;
+- the deterministic baseline is rebuilt from the conversation;
+- `pending_new_messages` becomes `0`, `needs_ai_refresh` becomes `false`, and
+  `last_ai_updated_at` is set;
+- the send response includes `profile_refreshed: true` when a profile was
+  refreshed.
+
+This only clears the pending flag and refreshes computed style metrics. It
+does not invent semantic profile facts; for relationship, bio, writing
+guidelines or shared-detail changes, the AI should still call
+`update_contact_profile` with what it learned. A new inbound message after
+the reply starts a fresh debounce and will flag the chat again normally.
+
 ## Stale timer fix
 
 Previously a successful `update_contact_profile` could be undone by a timer:
