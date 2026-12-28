@@ -1,0 +1,13 @@
+.git
+.github
+.agents
+.DS_Store
+node_modules
+dist
+coverage
+*.log
+.env
+.env.*
+data
+WA Landing
+cv-resume-builder-mcp

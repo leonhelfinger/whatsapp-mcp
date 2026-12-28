@@ -1,5 +1,7 @@
 services:
   whatsapp-mcp:
+    # Pulled from GHCR unless you run `docker compose up --build`.
+    image: ghcr.io/leonhelfinger/whatsapp-mcp:${WHATSAPP_MCP_VERSION:-latest}
     build:
       context: .
       args:
