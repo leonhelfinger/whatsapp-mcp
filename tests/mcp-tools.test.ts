@@ -113,15 +113,19 @@ describe('MCP tools: view_media and send_reaction', () => {
     delete process.env.STORAGE_DIR;
   });
 
-  it('registers 28 tools including outbound safety and wait_for_messages', async () => {
+  it('registers 32 tools including recall, outbound safety and wait_for_messages', async () => {
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name);
-    assert.equal(names.length, 28);
+    assert.equal(names.length, 32);
     assert.ok(names.includes('wait_for_messages'));
     assert.ok(names.includes('get_message_delivery_status'));
     assert.ok(names.includes('set_outbound_opt_out'));
     assert.ok(names.includes('list_outbound_opt_outs'));
     assert.ok(names.includes('list_outbound_audit'));
+    assert.ok(names.includes('get_conversation_digest'));
+    assert.ok(names.includes('get_message_context'));
+    assert.ok(names.includes('save_conversation_memory'));
+    assert.ok(names.includes('list_conversation_memories'));
     assert.ok(names.includes('view_media'));
     assert.ok(names.includes('send_reaction'));
     assert.ok(names.includes('send_media'));

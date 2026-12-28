@@ -8,7 +8,7 @@
 
 A self-hosted WhatsApp MCP server with a contact intelligence CRM. It runs on Node.js 20+, TypeScript, Express, Baileys and SQLite, and exists for two reasons: generic LLM replies sound like a stranger, and single-socket WhatsApp bridges stop working once you add a second number.
 
-The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 28 MCP tools.
+The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 32 MCP tools.
 
 ![Contact Intelligence CRM showing a contact profile, writing style metrics and a six-month activity chart](docs/assets/profiles-crm.webp)
 
@@ -19,7 +19,7 @@ The server combines multi-account WhatsApp access with per-contact writing profi
 ```mermaid
 flowchart LR
   C[MCP client] -->|Streamable HTTP or SSE| S[Express server]
-  S --> T[28 MCP tools]
+  S --> T[32 MCP tools]
   S --> UI["CRM UI /profiles"]
   T --> P[Profile engine]
   T --> W[Baileys sockets]
@@ -146,7 +146,7 @@ Start with these:
 | `wait_for_messages` | Long-poll for the next incoming message with a resumable cursor instead of repeatedly calling the history feed |
 
 <details>
-<summary>Full MCP tool reference (28 tools)</summary>
+<summary>Full MCP tool reference (32 tools)</summary>
 
 **Accounts and sync**
 
@@ -167,7 +167,7 @@ Start with these:
 | `get_recent_messages_feed` | Chronological feed across all chats |
 | `wait_for_messages` | Long-poll for new messages (incoming only by default) with `chat`, cursor, account and timeout controls |
 | `get_all_chat_history` | Grouped recent history for every active conversation |
-| `search_messages` | FTS5 search over message text and sender names; filters: `chat`, `from_me`, `after`, `before` |
+| `search_messages` | FTS5 search over message text and sender names; filters: `chat`, `from_me`, `after`, `before`, `unanswered`, `has_media` |
 | `list_recent_chats` | Recent chats and groups with last activity and unread count |
 | `search_chats` | Search chat titles, phone numbers and JIDs |
 | `list_groups` | Groups the connected account participates in |
@@ -185,6 +185,15 @@ Start with these:
 | `set_outbound_opt_out` | Block or unblock outbound messages to a contact or JID |
 | `list_outbound_opt_outs` | List contacts blocked by the do-not-contact control |
 | `list_outbound_audit` | Recent outbound action audit trail with result and message ID |
+
+**Conversation recall and memory**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `get_conversation_digest` | One-call snapshot: counts, awaiting-reply state, recent messages, profile and saved notes |
+| `get_message_context` | The messages immediately before and after one message |
+| `save_conversation_memory` | Save a durable note for one conversation |
+| `list_conversation_memories` | List saved notes for a chat or account |
 
 **Contact profiles**
 
@@ -218,6 +227,15 @@ Outbound sends now check a persistent opt-out list and write an audit entry. Sen
 results also include `delivery_state`, which is updated from Baileys delivery
 and read receipts. See [`docs/OUTBOUND_SAFETY.md`](docs/OUTBOUND_SAFETY.md) for
 the tools, storage details and limitations.
+
+### Conversation recall and memory
+
+Search now supports `unanswered: true` (incoming messages with no later reply
+from you) and `has_media: true`. `get_message_context` returns the messages
+around a search hit, and `get_conversation_digest` gives an agent a compact
+conversation snapshot without replaying the full history. Agents can persist
+useful facts with `save_conversation_memory`. See
+[`docs/RECALL.md`](docs/RECALL.md).
 
 ## Configuration
 
