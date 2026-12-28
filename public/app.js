@@ -760,7 +760,7 @@ function updateNavCounts() {
     outboxCount.hidden = n === 0;
   }
   const mcpPill = $('mcp-pill');
-  if (mcpPill) mcpPill.textContent = 'MCP · ' + (window.__mcpToolCount || 41) + ' tools';
+  if (mcpPill) mcpPill.textContent = 'MCP · ' + (window.__mcpToolCount || 49) + ' tools';
 }
 
 async function setCategory(category) {
@@ -2201,7 +2201,7 @@ function agentsCodeBlock(status) {
 function renderAgentsView() {
   const root = $('view-root');
   if (!root) return;
-  const status = mcpStatus || { tool_count: 41, client_count: 3, endpoint: window.location.origin + '/mcp' };
+  const status = mcpStatus || { tool_count: 49, client_count: 3, endpoint: window.location.origin + '/mcp' };
   const endpoint = status.endpoint || (window.location.origin + '/mcp');
   root.innerHTML = '<div class="mcp-app">' + buildViewRail('agents') +
     '<main class="mcp-main"><header class="topbar"><div class="topbar-l"><h1>MCP &amp; AI Agents</h1>' +
@@ -2489,7 +2489,13 @@ async function onViewClick(event) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Send failed');
-      showToast(data.status === 'sent' ? 'Approved and sent' : 'Draft approved');
+      showToast(
+        data.status === 'sent'
+          ? 'Approved and sent'
+          : data.status === 'queued'
+          ? 'Approved — queued until quiet hours end'
+          : 'Draft approved'
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Send failed');
     }

@@ -8,9 +8,11 @@ import { installToolScopeGuard } from './tool-scopes.js';
 import { registerAccountTools } from './tools/accounts.js';
 import { registerDraftTools } from './tools/drafts.js';
 import { registerMessagingTools } from './tools/messaging.js';
+import { registerOutboxTools } from './tools/outbox.js';
 import { registerOutboundTools } from './tools/outbound.js';
 import { registerProfileTools } from './tools/profiles.js';
 import { registerRecallTools } from './tools/recall.js';
+import { registerReminderTools } from './tools/reminders.js';
 import { registerWorkflowTools } from './tools/workflow.js';
 
 export interface CreateMcpServerOptions {
@@ -22,6 +24,7 @@ export function createWhatsAppMcpServer(options: CreateMcpServerOptions = {}): M
   const auth = options.auth ?? OPEN_AUTH;
   const ctx: McpToolContext = {
     authLabel: auth.label,
+    authScopes: auth.scopes,
     resolveAcct: (account?: string) => {
       if (account && account.trim().toLowerCase() === 'all') return 'all';
       return resolveAccountIdFromDb(account);
@@ -51,6 +54,8 @@ export function createWhatsAppMcpServer(options: CreateMcpServerOptions = {}): M
   registerProfileTools(server, ctx);
   registerOutboundTools(server, ctx);
   registerDraftTools(server, ctx);
+  registerOutboxTools(server, ctx);
+  registerReminderTools(server, ctx);
   registerRecallTools(server, ctx);
   registerWorkflowTools(server, ctx);
 

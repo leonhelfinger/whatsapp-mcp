@@ -10,7 +10,7 @@
 
 A self-hosted WhatsApp MCP server with a contact intelligence CRM. It runs on Node.js 20+, TypeScript, Express, Baileys and SQLite, and exists for two reasons: generic LLM replies sound like a stranger, and single-socket WhatsApp bridges stop working once you add a second number.
 
-The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 41 MCP tools.
+The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 49 MCP tools.
 
 ![Contact Intelligence CRM showing a contact profile, writing style metrics and a six-month activity chart](docs/assets/profiles-crm.webp)
 
@@ -21,7 +21,7 @@ The server combines multi-account WhatsApp access with per-contact writing profi
 ```mermaid
 flowchart LR
   C[MCP client] -->|Streamable HTTP or SSE| S[Express server]
-  S --> T[41 MCP tools]
+  S --> T[49 MCP tools]
   S --> UI["CRM UI /profiles"]
   T --> P[Profile engine]
   T --> W[Baileys sockets]
@@ -141,6 +141,8 @@ For several clients, use **scoped API keys** instead of one shared admin key: `A
 
 Outbound sends can require human approval: set `OUTBOUND_CONFIRMATION=required` and `send_whatsapp_message` / `send_media` return a pending draft instead of sending. Agents can always use `create_outbound_draft` and send with `send_outbound_draft` (`confirm: true`). The CRM's **Outbound approvals** view lets a human edit, approve-and-send or reject drafts; edits are kept as writing-style signals for `get_writing_brief`. See [`docs/DRAFTS.md`](docs/DRAFTS.md).
 
+Outbound deliveries are also paced and durable: **quiet hours** (`QUIET_HOURS_START`, `QUIET_HOURS_END`, `QUIET_HOURS_TZ`) defer immediate sends, scheduled messages and retries until the window ends; transient send failures (for example a disconnected account) are captured in a SQLite **outbox** and retried with exponential backoff. `schedule_message` sends text/media later, and `create_reminder` creates time-based or "no reply" follow-up reminders that surface in `get_inbox`. See [`docs/SCHEDULING.md`](docs/SCHEDULING.md).
+
 ### Multiple numbers, one URL
 
 ![WhatsApp Accounts dialog showing the shared MCP URL, Connected, Connecting, Scan QR Code and Disconnected states and a local QR pairing view](docs/assets/multi-account.webp)
@@ -168,7 +170,7 @@ Start with these:
 | `wait_for_messages` | Long-poll for the next incoming message with a resumable cursor instead of repeatedly calling the history feed |
 
 <details>
-<summary>Full MCP tool reference (41 tools)</summary>
+<summary>Full MCP tool reference (49 tools)</summary>
 
 **Accounts and sync**
 
@@ -218,6 +220,19 @@ Start with these:
 | `update_outbound_draft` | Edit a pending draft's text/caption/recipient while keeping the original |
 | `cancel_outbound_draft` | Cancel a pending draft |
 | `send_outbound_draft` | Preview without `confirm: true`; sends an approved draft with `confirm: true` (optionally with edited text/caption) |
+
+**Scheduling, delivery queue and reminders**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `schedule_message` | Schedule a text or media message for later (`send_at` or `in_minutes`); quiet hours are applied automatically |
+| `list_outbox` | List durable outbox items (scheduled, quiet-hours deferred, retrying, failed) with counts and quiet-hours status |
+| `retry_outbox_item` | Retry a failed/due outbox item now (or after quiet hours), resetting its attempt counter |
+| `cancel_outbox_item` | Cancel a pending or failed outbox item |
+| `create_reminder` | Create a time-based reminder, or a `no_reply` reminder tied to a chat that is satisfied by an inbound reply |
+| `list_reminders` | List reminders (due first) with status, due time, chat and condition |
+| `complete_reminder` | Mark a reminder done |
+| `cancel_reminder` | Cancel a reminder |
 
 **Conversation recall and memory**
 
@@ -300,6 +315,13 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 | `API_KEYS` | empty | Per-client scoped keys: `label:scopes:token;...` where scopes are `read`, `draft`, `send`, `admin` (hierarchical). The legacy `API_KEY` remains an admin key. See `docs/ACCESS_CONTROL.md` |
 | `OUTBOUND_CONFIRMATION` | `off` | `required` turns direct `send_whatsapp_message`/`send_media` calls into drafts and requires confirmation before sending |
 | `OUTBOUND_DRAFT_TTL_MS` | `86400000` | Lifetime of a pending outbound draft in milliseconds (minimum 60000; default 24 hours) |
+| `QUIET_HOURS_START` | empty | Local start time (`HH:MM`, 24-hour) of the daily quiet window; requires `QUIET_HOURS_END` |
+| `QUIET_HOURS_END` | empty | Local end time of the quiet window; an end earlier than start is an overnight window |
+| `QUIET_HOURS_TZ` | `UTC` | IANA timezone for quiet hours, for example `Europe/Vienna` |
+| `OUTBOX_ENABLED` | `true` | Background outbox/scheduled-delivery worker; set `false` to disable it |
+| `OUTBOX_POLL_INTERVAL_MS` | `10000` | How often the worker checks due deliveries and reminders |
+| `OUTBOX_RETRY_BASE_MS` | `30000` | Base delay for exponential retry backoff (doubles per attempt, capped at 10 minutes) |
+| `OUTBOX_MAX_ATTEMPTS` | `8` | Attempts before a transient outbox failure becomes permanently failed |
 | `CRM_PASSWORD` | empty | Dedicated password for the `/profiles` browser Auth Wall. When empty, `API_KEY` is the fallback; if both are empty, the first visit to `/profiles` offers first-run password setup (stored as a scrypt hash in SQLite) |
 | `CRM_SESSION_TTL_MS` | `604800000` | Lifetime of the signed `wa_crm_session` cookie in milliseconds (7 days by default) |
 | `STORAGE_DIR` | `./data` | SQLite database, WhatsApp auth state and downloaded media |
@@ -329,6 +351,7 @@ See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) for the exact log signa
 See [`docs/MONITORING.md`](docs/MONITORING.md) for health diagnostics, warning fields and WhatsApp alert delivery.
 See [`docs/BACKUPS.md`](docs/BACKUPS.md) for backup/restore commands, the smoke test and the external uptime probe.
 See [`docs/ACCESS_CONTROL.md`](docs/ACCESS_CONTROL.md) for scoped API keys and [`docs/DRAFTS.md`](docs/DRAFTS.md) for the draft-and-confirm workflow.
+See [`docs/SCHEDULING.md`](docs/SCHEDULING.md) for quiet hours, the durable outbox, scheduled sends and reminders.
 
 ## Testing
 
@@ -336,7 +359,7 @@ See [`docs/ACCESS_CONTROL.md`](docs/ACCESS_CONTROL.md) for scoped API keys and [
 npm run typecheck && npm run build && npm test
 ```
 
-Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, backups/restore and the uptime probe logic. CI runs the same commands on Node 20 and 22.
+Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, backups/restore and the uptime probe logic. CI runs the same commands on Node 20 and 22.
 
 ## Disclaimer
 

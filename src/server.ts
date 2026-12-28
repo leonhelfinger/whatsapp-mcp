@@ -45,6 +45,10 @@ import { registerInsightRoutes } from './routes/insights.js';
 import { registerOutboundDraftRoutes } from './routes/outbound-drafts.js';
 import { APP_VERSION } from './version.js';
 import { getHealthDiagnostics } from './health.js';
+import { countOutbox } from './outbound-outbox.js';
+import { getQuietHoursStatus, serializeQuietHoursStatus } from './quiet-hours.js';
+import { countDueReminders } from './reminders.js';
+import { registerOutboxRoutes } from './routes/outbox.js';
 import {
   downloadAndSaveMedia,
   getWhatsAppStatus,
@@ -398,6 +402,17 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       }),
       active_sse_sessions: sseSessions.size,
       active_streamable_sessions: streamableSessions.size,
+      outbox: {
+        pending: countOutbox('pending'),
+        sending: countOutbox('sending'),
+        failed: countOutbox('failed'),
+        sent: countOutbox('sent'),
+        cancelled: countOutbox('cancelled'),
+      },
+      reminders: {
+        due: countDueReminders(),
+      },
+      quiet_hours: serializeQuietHoursStatus(getQuietHoursStatus()),
     });
   });
 
@@ -473,6 +488,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   registerProfileRoutes(app);
   registerInsightRoutes(app);
   registerOutboundDraftRoutes(app);
+  registerOutboxRoutes(app);
 
   app.get('/', (req, res) => {
     if (req.headers['mcp-session-id']) {

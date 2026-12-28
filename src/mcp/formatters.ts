@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { normalizeMessageContent, type proto } from '@whiskeysockets/baileys';
 import type { z } from 'zod';
+import type { ApiScope } from '../api-keys.js';
 import { getPublicUrl } from '../config.js';
 import { getDatabase } from '../db/index.js';
 import type { ChatMessage, FormattedMessage } from '../types.js';
@@ -10,6 +11,8 @@ export interface McpToolContext {
   accountParam: z.ZodOptional<z.ZodString>;
   /** Label of the API key that opened this MCP session (for audit attribution). */
   authLabel: string;
+  /** Effective scopes of that key; admin can bypass quiet hours when explicitly asked. */
+  authScopes: ApiScope[];
 }
 
 export function jsonToolResult(payload: unknown) {
@@ -320,6 +323,11 @@ MANDATORY WORKFLOW RULES:
    - When a direct \`send_whatsapp_message\` or \`send_media\` call returns \`status: "confirmation_required"\`, NOTHING was sent. A draft was created instead: show it to the user, and only after they approve call \`send_outbound_draft\` with \`confirm: true\` (you may also pass \`text\` / \`caption\` to send an edited version).
    - You can always use \`create_outbound_draft\` first for sensitive or high-stakes replies. \`send_outbound_draft\` without \`confirm: true\` only returns a preview.
    - Humans can review and approve drafts in the CRM's Outbound Approvals view. Edits made there are recorded and appear in \`get_writing_brief\` as \`recent_human_edits\` few-shot signals.
-   - API keys can be scoped (read, draft, send, admin). A tool that needs a scope your key lacks returns a "Permission denied" error naming the missing scope; ask the operator rather than retrying.`;
+   - API keys can be scoped (read, draft, send, admin). A tool that needs a scope your key lacks returns a "Permission denied" error naming the missing scope; ask the operator rather than retrying.
+
+6. QUIET HOURS, SCHEDULING AND REMINDERS:
+   - If \`send_whatsapp_message\` or \`send_media\` returns \`status: "queued"\`, the message was NOT lost: it is in the durable outbox (quiet hours or a transient failure) and will be delivered automatically. Use \`list_outbox\` to inspect the queue and \`cancel_outbox_item\` if plans change.
+   - Use \`schedule_message\` for future sends (it respects quiet hours) and \`create_reminder\` for follow-ups, including \`if_no_reply\` reminders tied to a chat.
+   - Reminders do not send WhatsApp messages themselves; \`get_inbox\` lists due reminders as \`due_reminders\` for you to act on or complete.`;
 
 export type ToolRegistrar = (server: McpServer, ctx: McpToolContext) => void;

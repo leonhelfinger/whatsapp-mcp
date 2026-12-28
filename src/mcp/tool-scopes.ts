@@ -64,6 +64,16 @@ export const TOOL_SCOPES: Record<string, ApiScope> = {
   send_whatsapp_message: 'send',
   send_media: 'send',
   send_reaction: 'send',
+  schedule_message: 'send',
+  list_outbox: 'read',
+  retry_outbox_item: 'send',
+  cancel_outbox_item: 'send',
+
+  // Reminders
+  create_reminder: 'draft',
+  list_reminders: 'read',
+  complete_reminder: 'draft',
+  cancel_reminder: 'draft',
 };
 
 export function requiredScopeForTool(toolName: string): ApiScope {

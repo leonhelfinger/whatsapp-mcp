@@ -277,9 +277,16 @@ export function registerDraftTools(server: McpServer, ctx: McpToolContext): void
         .describe('Must be true (after the user approves) to actually send'),
       text: z.string().optional().describe('Optional edited text for a text draft'),
       caption: z.string().optional().describe('Optional edited caption for a media draft'),
+      force_now: z
+        .boolean()
+        .optional()
+        .describe('Admin-only: send immediately even during quiet hours'),
     },
-    async ({ draft_id, confirm, text, caption }) => {
+    async ({ draft_id, confirm, text, caption, force_now }) => {
       try {
+        if (force_now === true && !ctx.authScopes.includes('admin')) {
+          throw new Error('force_now requires the admin scope.');
+        }
         const draft = resolveExistingDraft(draft_id);
         if (text !== undefined && caption !== undefined) {
           throw new Error('Pass only one of text (text drafts) or caption (media drafts).');
@@ -296,6 +303,7 @@ export function registerDraftTools(server: McpServer, ctx: McpToolContext): void
           actor: ctx.authLabel,
           confirm: confirm === true,
           bodyOverride: override ?? null,
+          forceNow: force_now === true,
         });
         if (outcome.kind === 'confirmation_required') {
           return jsonToolResult({
@@ -304,6 +312,19 @@ export function registerDraftTools(server: McpServer, ctx: McpToolContext): void
             draft: outcome.preview,
             message:
               'Nothing was sent. Show this draft to the user; only after they approve, call send_outbound_draft again with confirm: true.',
+          });
+        }
+        if (outcome.kind === 'queued') {
+          return jsonToolResult({
+            status: 'queued',
+            sent: false,
+            draft_id: outcome.draft.id,
+            draft: summarizeOutboundDraft(outcome.draft),
+            outbox_id: outcome.outbox.id,
+            scheduled_for: new Date(outcome.outbox.next_attempt_at).toISOString(),
+            quiet_hours: outcome.quietHours,
+            message:
+              'Quiet hours are active. The approved draft is queued in the outbox and will send automatically after quiet hours end.',
           });
         }
         return jsonToolResult(outcome.result);

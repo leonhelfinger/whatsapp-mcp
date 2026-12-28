@@ -43,6 +43,8 @@ import {
   isOutboundConfirmationRequired,
   summarizeOutboundDraft,
 } from '../../outbound-drafts.js';
+import { enqueueOutbox, isPermanentOutboxError } from '../../outbound-outbox.js';
+import { getQuietHoursStatus, serializeQuietHoursStatus } from '../../quiet-hours.js';
 
 import { logger } from '../../logger.js';
 const VIEWABLE_MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document', 'sticker']);
@@ -50,7 +52,7 @@ const VIEWABLE_MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document', 'st
 function logOutboundAudit(
   accountId: string | undefined,
   tool: string,
-  status: 'sent' | 'blocked' | 'failed' | 'drafted',
+  status: 'sent' | 'blocked' | 'failed' | 'drafted' | 'queued',
   input: { recipientJid?: string | null; messageId?: string | null; detail?: unknown } = {},
   authLabel?: string
 ): void {
@@ -66,6 +68,12 @@ function logOutboundAudit(
     });
   } catch (err) {
     logger.warn({ err }, '[mcp] Failed to write outbound audit entry');
+  }
+}
+
+function assertForceNowAllowed(ctx: McpToolContext, forceNow?: boolean): void {
+  if (forceNow === true && !ctx.authScopes.includes('admin')) {
+    throw new Error('force_now requires the admin scope.');
   }
 }
 
@@ -533,15 +541,20 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         .describe(
           'Required (true) when OUTBOUND_CONFIRMATION=required; confirms the user approved this reaction'
         ),
+      force_now: z
+        .boolean()
+        .optional()
+        .describe('Admin-only: react immediately even during quiet hours'),
       account: ctx.accountParam,
     },
-    async ({ message_id, emoji, confirm, account }) => {
+    async ({ message_id, emoji, confirm, force_now, account }) => {
       let targetAcct: string | undefined;
       try {
         targetAcct = ctx.resolveAcct(account);
         if (targetAcct === 'all') {
           throw new Error('send_reaction needs a specific account, not "all".');
         }
+        assertForceNowAllowed(ctx, force_now);
         if (isOutboundConfirmationRequired() && confirm !== true) {
           return jsonToolResult({
             status: 'confirmation_required',
@@ -549,6 +562,16 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
             preview: { account_id: targetAcct, message_id, emoji },
             message:
               'Nothing was sent. Ask the user to approve the reaction, then call send_reaction again with confirm: true.',
+          });
+        }
+        const quiet = getQuietHoursStatus();
+        if (quiet.active && force_now !== true) {
+          return jsonToolResult({
+            status: 'quiet_hours',
+            sent: false,
+            quiet_hours: serializeQuietHoursStatus(quiet),
+            message:
+              'Reactions are paused during quiet hours. Try again after quiet hours end, or ask an admin to pass force_now: true.',
           });
         }
         const result = await sendWhatsAppReaction(message_id, emoji, targetAcct);
@@ -587,17 +610,22 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         .string()
         .optional()
         .describe('Optional message id in the same chat to quote as a reply'),
+      force_now: z
+        .boolean()
+        .optional()
+        .describe('Admin-only: send immediately even during quiet hours'),
       account: ctx.accountParam,
     },
-    async ({ recipient_number, text, reply_to_message_id, account }) => {
+    async ({ recipient_number, text, reply_to_message_id, force_now, account }) => {
       let targetAcct: string | undefined;
       try {
         targetAcct = ctx.resolveAcct(account);
         if (targetAcct === 'all') {
           throw new Error('send_whatsapp_message needs a specific account, not "all".');
         }
+        assertForceNowAllowed(ctx, force_now);
+        const resolved = normalizePhoneNumber(recipient_number, targetAcct);
         if (isOutboundConfirmationRequired()) {
-          const resolved = normalizePhoneNumber(recipient_number, targetAcct);
           const draft = createOutboundDraft({
             accountId: targetAcct,
             recipient: recipient_number,
@@ -623,6 +651,38 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
             draft: summarizeOutboundDraft(draft),
             next_step:
               'Nothing was sent because OUTBOUND_CONFIRMATION=required. Show this draft to the user; after they approve, call send_outbound_draft with confirm: true (or approve it in the CRM Outbox).',
+          });
+        }
+        const quiet = getQuietHoursStatus();
+        if (quiet.active && force_now !== true) {
+          const outbox = enqueueOutbox({
+            accountId: targetAcct,
+            kind: 'text',
+            recipient: recipient_number,
+            recipientJid: resolved.jid,
+            body: text,
+            replyToMessageId: reply_to_message_id ?? null,
+            reason: 'quiet_hours',
+            createdBy: ctx.authLabel,
+          });
+          logOutboundAudit(
+            targetAcct,
+            'send_whatsapp_message',
+            'queued',
+            {
+              recipientJid: outbox.recipient_jid,
+              detail: `quiet hours; outbox ${outbox.id}: ${text.slice(0, 160)}`,
+            },
+            ctx.authLabel
+          );
+          return jsonToolResult({
+            status: 'queued',
+            sent: false,
+            outbox_id: outbox.id,
+            scheduled_for: new Date(outbox.next_attempt_at).toISOString(),
+            quiet_hours: serializeQuietHoursStatus(quiet),
+            message:
+              'Quiet hours are active. The message was queued in the outbox and will be sent automatically when quiet hours end (unless cancelled).',
           });
         }
         const result = await sendWhatsAppMessage(
@@ -655,8 +715,47 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           timestamp: safeIsoDate(result.timestamp) || new Date().toISOString(),
         });
       } catch (err) {
-        logOutboundAudit(targetAcct, 'send_whatsapp_message',
-          /opted out/i.test(err instanceof Error ? err.message : String(err)) ? 'blocked' : 'failed',
+        const message = err instanceof Error ? err.message : String(err);
+        const blocked = /opted out/i.test(message);
+        if (!blocked && !isPermanentOutboxError(message)) {
+          try {
+            const outbox = enqueueOutbox({
+              accountId: targetAcct || 'unknown',
+              kind: 'text',
+              recipient: recipient_number,
+              body: text,
+              replyToMessageId: reply_to_message_id ?? null,
+              reason: 'retry',
+              createdBy: ctx.authLabel,
+            });
+            logOutboundAudit(
+              targetAcct,
+              'send_whatsapp_message',
+              'queued',
+              {
+                recipientJid: outbox.recipient_jid,
+                detail: `transient failure queued; outbox ${outbox.id}: ${message}`,
+              },
+              ctx.authLabel
+            );
+            return jsonToolResult({
+              status: 'queued',
+              sent: false,
+              outbox_id: outbox.id,
+              attempts: 0,
+              next_attempt_at: new Date(outbox.next_attempt_at).toISOString(),
+              last_error: message,
+              message:
+                'Sending failed transiently (for example the account is not connected). The message is saved in the outbox and will be retried automatically.',
+            });
+          } catch (queueErr) {
+            logger.warn({ err: queueErr }, '[outbox] Failed to queue transient text message');
+          }
+        }
+        logOutboundAudit(
+          targetAcct,
+          'send_whatsapp_message',
+          blocked ? 'blocked' : 'failed',
           { detail: err },
           ctx.authLabel
         );
@@ -689,6 +788,10 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         .string()
         .optional()
         .describe('Optional message id in the same chat to quote as a reply'),
+      force_now: z
+        .boolean()
+        .optional()
+        .describe('Admin-only: send immediately even during quiet hours'),
       account: ctx.accountParam,
     },
     async ({
@@ -700,6 +803,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       mimetype,
       ptt,
       reply_to_message_id,
+      force_now,
       account,
     }) => {
       let targetAcct: string | undefined;
@@ -708,8 +812,9 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         if (targetAcct === 'all') {
           throw new Error('send_media needs a specific account, not "all".');
         }
+        assertForceNowAllowed(ctx, force_now);
+        const resolved = normalizePhoneNumber(recipient_number, targetAcct);
         if (isOutboundConfirmationRequired()) {
-          const resolved = normalizePhoneNumber(recipient_number, targetAcct);
           const draft = createOutboundDraft({
             accountId: targetAcct,
             recipient: recipient_number,
@@ -740,6 +845,43 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
             draft: summarizeOutboundDraft(draft),
             next_step:
               'Nothing was sent because OUTBOUND_CONFIRMATION=required. Show this draft to the user; after they approve, call send_outbound_draft with confirm: true (or approve it in the CRM Outbox).',
+          });
+        }
+        const quiet = getQuietHoursStatus();
+        if (quiet.active && force_now !== true) {
+          const outbox = enqueueOutbox({
+            accountId: targetAcct,
+            kind: 'media',
+            recipient: recipient_number,
+            recipientJid: resolved.jid,
+            body: caption ?? '',
+            mediaType: media_type,
+            source,
+            fileName: file_name ?? null,
+            mimetype: mimetype ?? null,
+            ptt: Boolean(ptt),
+            replyToMessageId: reply_to_message_id ?? null,
+            reason: 'quiet_hours',
+            createdBy: ctx.authLabel,
+          });
+          logOutboundAudit(
+            targetAcct,
+            'send_media',
+            'queued',
+            {
+              recipientJid: outbox.recipient_jid,
+              detail: `quiet hours; outbox ${outbox.id}: [${media_type}] ${source}`,
+            },
+            ctx.authLabel
+          );
+          return jsonToolResult({
+            status: 'queued',
+            sent: false,
+            outbox_id: outbox.id,
+            scheduled_for: new Date(outbox.next_attempt_at).toISOString(),
+            quiet_hours: serializeQuietHoursStatus(quiet),
+            message:
+              'Quiet hours are active. The media message was queued in the outbox and will be sent automatically when quiet hours end (unless cancelled).',
           });
         }
         const result = await sendWhatsAppMedia({
@@ -781,8 +923,52 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           timestamp: safeIsoDate(result.timestamp) || new Date().toISOString(),
         });
       } catch (err) {
-        logOutboundAudit(targetAcct, 'send_media',
-          /opted out/i.test(err instanceof Error ? err.message : String(err)) ? 'blocked' : 'failed',
+        const message = err instanceof Error ? err.message : String(err);
+        const blocked = /opted out/i.test(message);
+        if (!blocked && !isPermanentOutboxError(message)) {
+          try {
+            const outbox = enqueueOutbox({
+              accountId: targetAcct || 'unknown',
+              kind: 'media',
+              recipient: recipient_number,
+              body: caption ?? '',
+              mediaType: media_type,
+              source,
+              fileName: file_name ?? null,
+              mimetype: mimetype ?? null,
+              ptt: Boolean(ptt),
+              replyToMessageId: reply_to_message_id ?? null,
+              reason: 'retry',
+              createdBy: ctx.authLabel,
+            });
+            logOutboundAudit(
+              targetAcct,
+              'send_media',
+              'queued',
+              {
+                recipientJid: outbox.recipient_jid,
+                detail: `transient failure queued; outbox ${outbox.id}: ${message}`,
+              },
+              ctx.authLabel
+            );
+            return jsonToolResult({
+              status: 'queued',
+              sent: false,
+              outbox_id: outbox.id,
+              attempts: 0,
+              next_attempt_at: new Date(outbox.next_attempt_at).toISOString(),
+              last_error: message,
+              message:
+                'Sending failed transiently (for example the account is not connected). The media message is saved in the outbox and will be retried automatically.',
+            });
+          } catch (queueErr) {
+            logger.warn({ err: queueErr }, '[outbox] Failed to queue transient media message');
+          }
+        }
+        logOutboundAudit(
+          targetAcct,
+          'send_media',
+          blocked ? 'blocked' : 'failed',
           { detail: err },
           ctx.authLabel
         );

@@ -161,6 +161,62 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
     CREATE INDEX IF NOT EXISTS idx_draft_edits_chat
       ON draft_edits(account_id, chat_jid, created_at DESC);
 
+    CREATE TABLE IF NOT EXISTS outbound_outbox (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'text',
+      recipient TEXT NOT NULL,
+      recipient_jid TEXT,
+      body TEXT,
+      media_type TEXT,
+      source TEXT,
+      file_name TEXT,
+      mimetype TEXT,
+      ptt INTEGER NOT NULL DEFAULT 0,
+      reply_to_message_id TEXT,
+      draft_id TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      reason TEXT,
+      scheduled_for INTEGER,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 8,
+      next_attempt_at INTEGER NOT NULL,
+      last_error TEXT,
+      created_by TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      sent_at INTEGER,
+      sent_message_id TEXT,
+      sent_account_id TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_outbound_outbox_due
+      ON outbound_outbox(status, next_attempt_at);
+    CREATE INDEX IF NOT EXISTS idx_outbound_outbox_created
+      ON outbound_outbox(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS reminders (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      chat_jid TEXT,
+      chat_name TEXT,
+      message TEXT NOT NULL,
+      due_at INTEGER NOT NULL,
+      condition TEXT NOT NULL DEFAULT 'time',
+      baseline_ts INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_by TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      triggered_at INTEGER,
+      completed_at INTEGER
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_reminders_due
+      ON reminders(status, due_at);
+    CREATE INDEX IF NOT EXISTS idx_reminders_account
+      ON reminders(account_id, created_at DESC);
+
     CREATE TABLE IF NOT EXISTS chats (
       jid TEXT PRIMARY KEY,
       name TEXT,
