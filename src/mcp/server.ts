@@ -8,6 +8,7 @@ import { registerMessagingTools } from './tools/messaging.js';
 import { registerOutboundTools } from './tools/outbound.js';
 import { registerProfileTools } from './tools/profiles.js';
 import { registerRecallTools } from './tools/recall.js';
+import { registerWorkflowTools } from './tools/workflow.js';
 
 export function createWhatsAppMcpServer(): McpServer {
   const ctx: McpToolContext = {
@@ -38,6 +39,7 @@ export function createWhatsAppMcpServer(): McpServer {
   registerProfileTools(server, ctx);
   registerOutboundTools(server, ctx);
   registerRecallTools(server, ctx);
+  registerWorkflowTools(server, ctx);
 
   return server;
 }
