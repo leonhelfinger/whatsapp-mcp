@@ -4,6 +4,13 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and releases use
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Add `link-preview-js` 4.0.4 (Baileys 7.3's optional peer) so URL previews stop failing with `Cannot find package 'link-preview-js'`.
+- Auto-deploy now stops the service before `npm ci` and the watchdog skips while that deploy lock is held, avoiding restart loops during dependency installs.
+
 ## [2.0.0] - 2026-12-28
 
 First tagged release.

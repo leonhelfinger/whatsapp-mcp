@@ -95,6 +95,18 @@ sudo systemctl restart whatsapp-mcp
 
 The SQLite database and WhatsApp auth state are kept in `STORAGE_DIR` and survive code updates and restarts.
 
+### Unattended auto-deploy
+
+`deploy/whatsapp-mcp-autodeploy.sh` and `deploy/whatsapp-mcp-watchdog.sh` are
+the examples used on the reference Orange Pi host. Adjust the paths and
+`FS_UUID` for your own machine before installing them under `/usr/local/bin`
+and `/usr/local/sbin`.
+
+During a dependency change the auto-deploy script stops `whatsapp-mcp.service`
+before `npm ci`, then builds, restarts, and waits for `/health`. The watchdog
+checks the same lock file and skips its recovery tick while that maintenance is
+in progress, instead of restarting the service halfway through the install.
+
 ### Baileys 7.x notes
 
 The server uses `@whiskeysockets/baileys` **^7.3.0**. Baileys 6.7.24 can show an account as `open` while `send_whatsapp_message` fails with `bad-request` because its session lookup cannot handle LID-enabled recipients; 7.x resolves PN → LID and retries per device. The 7.x upgrade also needs Node 20+ and is ESM-only (this repository is already ESM).
