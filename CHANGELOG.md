@@ -6,6 +6,10 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- CRM profile list performance (`GET /api/profiles`): replaced the full-message window-function scan with grouped per-chat aggregates plus an indexed latest-message lookup. On a copy of the production database (25.5k messages, 211 profiles) `listProfiles` runs in ~60 ms instead of the multi-second event-loop stall that could trip the watchdog when the CRM opened. Latest-message ties are now broken deterministically by `rowid` in both the list and single-profile paths.
+
 ## [2.1.0] - 2026-12-28
 
 Second tagged release: restart-safe deploys, scoped access and draft approvals,
