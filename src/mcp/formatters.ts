@@ -8,6 +8,8 @@ import type { ChatMessage, FormattedMessage } from '../types.js';
 export interface McpToolContext {
   resolveAcct: (account?: string) => string;
   accountParam: z.ZodOptional<z.ZodString>;
+  /** Label of the API key that opened this MCP session (for audit attribution). */
+  authLabel: string;
 }
 
 export function jsonToolResult(payload: unknown) {
@@ -312,6 +314,12 @@ MANDATORY WORKFLOW RULES:
 
 4. ACCOUNTS:
    - All linked WhatsApp accounts share this one MCP URL. Call \`list_whatsapp_accounts\` to see them, then pass \`account\` (account id, label, phone number, or "all" on read tools) to any tool.
-   - When \`account\` is omitted, tools use the primary account. Sending tools need one specific account.`;
+   - When \`account\` is omitted, tools use the primary account. Sending tools need one specific account.
+
+5. DRAFTING, CONFIRMATION AND SCOPED KEYS:
+   - When a direct \`send_whatsapp_message\` or \`send_media\` call returns \`status: "confirmation_required"\`, NOTHING was sent. A draft was created instead: show it to the user, and only after they approve call \`send_outbound_draft\` with \`confirm: true\` (you may also pass \`text\` / \`caption\` to send an edited version).
+   - You can always use \`create_outbound_draft\` first for sensitive or high-stakes replies. \`send_outbound_draft\` without \`confirm: true\` only returns a preview.
+   - Humans can review and approve drafts in the CRM's Outbound Approvals view. Edits made there are recorded and appear in \`get_writing_brief\` as \`recent_human_edits\` few-shot signals.
+   - API keys can be scoped (read, draft, send, admin). A tool that needs a scope your key lacks returns a "Permission denied" error naming the missing scope; ask the operator rather than retrying.`;
 
 export type ToolRegistrar = (server: McpServer, ctx: McpToolContext) => void;

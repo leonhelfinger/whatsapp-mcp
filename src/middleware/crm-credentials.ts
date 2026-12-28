@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { getApiKey, getCrmPassword } from '../config.js';
 import { getDatabase } from '../db/index.js';
+import { isApiAuthRequired } from '../api-keys.js';
 
 /**
  * Browser CRM credentials.
@@ -75,6 +76,10 @@ function hashPassword(password: string, saltHex: string): Buffer {
 /** Whether a browser Auth Wall should be shown. */
 export function isCrmAuthRequired(): boolean {
   if (getEnvCredential()) return true;
+  // Scoped API_KEYS protect the API/MCP surface. Keep browser auth required
+  // too, so a public /profiles cannot be claimed by a first visitor while the
+  // server is protected by API keys. Set CRM_PASSWORD to allow browser login.
+  if (isApiAuthRequired()) return true;
   return readStoredCredential() !== null;
 }
 

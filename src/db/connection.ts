@@ -63,7 +63,8 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
       status TEXT NOT NULL,
       recipient_jid TEXT,
       message_id TEXT,
-      detail TEXT
+      detail TEXT,
+      auth_label TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_outbound_audit_created_at ON outbound_audit(created_at DESC);
@@ -112,6 +113,53 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
 
     CREATE INDEX IF NOT EXISTS idx_chat_workflow_status
       ON chat_workflow(status, snoozed_until);
+
+    CREATE TABLE IF NOT EXISTS outbound_drafts (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      recipient_jid TEXT,
+      kind TEXT NOT NULL DEFAULT 'text',
+      body TEXT,
+      media_type TEXT,
+      source TEXT,
+      file_name TEXT,
+      mimetype TEXT,
+      ptt INTEGER NOT NULL DEFAULT 0,
+      reply_to_message_id TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      original_body TEXT NOT NULL DEFAULT '',
+      final_body TEXT NOT NULL DEFAULT '',
+      edited INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      expires_at INTEGER,
+      approved_by TEXT,
+      approved_at INTEGER,
+      sent_at INTEGER,
+      sent_message_id TEXT,
+      sent_account_id TEXT,
+      error TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_outbound_drafts_status
+      ON outbound_drafts(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_outbound_drafts_account
+      ON outbound_drafts(account_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS draft_edits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id TEXT NOT NULL,
+      chat_jid TEXT,
+      draft_id TEXT,
+      original_text TEXT NOT NULL,
+      final_text TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_draft_edits_chat
+      ON draft_edits(account_id, chat_jid, created_at DESC);
 
     CREATE TABLE IF NOT EXISTS chats (
       jid TEXT PRIMARY KEY,
@@ -176,6 +224,13 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
   }
   if (!profileCols.includes('shared_details')) {
     db.exec("ALTER TABLE contact_profiles ADD COLUMN shared_details TEXT NOT NULL DEFAULT '[]'");
+  }
+
+  const auditCols = (
+    db.prepare('PRAGMA table_info(outbound_audit)').all() as Array<{ name: string }>
+  ).map((c) => c.name);
+  if (!auditCols.includes('auth_label')) {
+    db.exec('ALTER TABLE outbound_audit ADD COLUMN auth_label TEXT');
   }
 
   db.exec(`

@@ -10,6 +10,7 @@ import { ensureDirectories } from '../src/config.js';
 import { closeDatabase, getDatabase, saveMessage } from '../src/db/index.js';
 import { formatMessageForMcp } from '../src/mcp/formatters.js';
 import { createWhatsAppMcpServer } from '../src/mcp/server.js';
+import { TOOL_SCOPES } from '../src/mcp/tool-scopes.js';
 import type { ChatMessage } from '../src/types.js';
 
 type Block = { type: string; text?: string; data?: string; mimeType?: string; resource?: { blob?: string; mimeType?: string } };
@@ -113,15 +114,22 @@ describe('MCP tools: view_media and send_reaction', () => {
     delete process.env.STORAGE_DIR;
   });
 
-  it('registers 35 tools including inbox workflow, recall and outbound safety', async () => {
+  it('registers 41 tools including inbox workflow, recall, outbound safety and drafts', async () => {
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name);
-    assert.equal(names.length, 35);
+    assert.equal(names.length, 41);
     assert.ok(names.includes('wait_for_messages'));
     assert.ok(names.includes('get_message_delivery_status'));
     assert.ok(names.includes('set_outbound_opt_out'));
     assert.ok(names.includes('list_outbound_opt_outs'));
     assert.ok(names.includes('list_outbound_audit'));
+    assert.ok(names.includes('create_outbound_draft'));
+    assert.ok(names.includes('send_outbound_draft'));
+    assert.deepEqual(
+      names.filter((name) => !(name in TOOL_SCOPES)),
+      [],
+      'every registered MCP tool must have an explicit scope classification'
+    );
     assert.ok(names.includes('get_conversation_digest'));
     assert.ok(names.includes('get_message_context'));
     assert.ok(names.includes('save_conversation_memory'));
