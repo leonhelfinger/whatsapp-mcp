@@ -113,10 +113,11 @@ describe('MCP tools: view_media and send_reaction', () => {
     delete process.env.STORAGE_DIR;
   });
 
-  it('registers 23 tools including view_media, send_reaction and send_media', async () => {
+  it('registers 24 tools including wait_for_messages, view_media, send_reaction and send_media', async () => {
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name);
-    assert.equal(names.length, 23);
+    assert.equal(names.length, 24);
+    assert.ok(names.includes('wait_for_messages'));
     assert.ok(names.includes('view_media'));
     assert.ok(names.includes('send_reaction'));
     assert.ok(names.includes('send_media'));

@@ -8,7 +8,7 @@
 
 A self-hosted WhatsApp MCP server with a contact intelligence CRM. It runs on Node.js 20+, TypeScript, Express, Baileys and SQLite, and exists for two reasons: generic LLM replies sound like a stranger, and single-socket WhatsApp bridges stop working once you add a second number.
 
-The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 23 MCP tools.
+The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 24 MCP tools.
 
 ![Contact Intelligence CRM showing a contact profile, writing style metrics and a six-month activity chart](docs/assets/profiles-crm.webp)
 
@@ -19,7 +19,7 @@ The server combines multi-account WhatsApp access with per-contact writing profi
 ```mermaid
 flowchart LR
   C[MCP client] -->|Streamable HTTP or SSE| S[Express server]
-  S --> T[23 MCP tools]
+  S --> T[24 MCP tools]
   S --> UI["CRM UI /profiles"]
   T --> P[Profile engine]
   T --> W[Baileys sockets]
@@ -143,9 +143,10 @@ Start with these:
 | `send_reaction` | Add an emoji reaction, or clear yours with an empty emoji |
 | `send_whatsapp_message` | Send text to a contact, group or JID after fetching the writing brief |
 | `send_media` | Send an image, video, audio or document from a local path or http(s) URL, optionally quoted or as a voice note |
+| `wait_for_messages` | Long-poll for the next incoming message with a resumable cursor instead of repeatedly calling the history feed |
 
 <details>
-<summary>Full MCP tool reference (23 tools)</summary>
+<summary>Full MCP tool reference (24 tools)</summary>
 
 **Accounts and sync**
 
@@ -164,6 +165,7 @@ Start with these:
 | `get_unread_messages` | Unread incoming messages and compact profiles |
 | `get_chat_history` | Last N messages for a contact or group, plus its compact profile |
 | `get_recent_messages_feed` | Chronological feed across all chats |
+| `wait_for_messages` | Long-poll for new messages (incoming only by default) with `chat`, cursor, account and timeout controls |
 | `get_all_chat_history` | Grouped recent history for every active conversation |
 | `search_messages` | FTS5 search over message text and sender names; filters: `chat`, `from_me`, `after`, `before` |
 | `list_recent_chats` | Recent chats and groups with last activity and unread count |
@@ -188,6 +190,18 @@ Start with these:
 Chat, feed and search results attach each message's current `reactions` summary. Media message ids from any listing can be passed directly to `view_media`.
 
 </details>
+
+### Waiting for the next message
+
+`wait_for_messages` keeps a tool call open for up to 55 seconds and returns as
+soon as a matching message arrives. Incoming messages are matched by default.
+Use `chat` to wait on one conversation, `include_from_me` for outgoing
+messages, or `account` to select an account.
+
+The response includes an opaque `cursor`. Pass it to the next call to pick up
+any messages that arrived between calls before starting the next wait. A new
+call without a cursor starts from the current time. Read the details in
+[`docs/WAITING.md`](docs/WAITING.md).
 
 ## Configuration
 

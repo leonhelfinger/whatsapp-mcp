@@ -19,6 +19,8 @@ export {
   listRecentChats,
   searchChats,
   getRecentMessagesFeed,
+  getMessagesAfterCursor,
+  type MessageCursor,
   getAllChatHistories,
   searchMessages,
   buildFts5Query,
