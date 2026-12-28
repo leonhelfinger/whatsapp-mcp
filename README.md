@@ -209,6 +209,10 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 | `BACKFILL_LIMIT` | `100` | Chats checked for baseline profiling at startup |
 | `MCP_SESSION_TTL_MS` | `1800000` | Idle Streamable HTTP MCP session TTL in milliseconds |
 | `RATE_LIMIT_RPM` | `120` | Per-IP requests per minute for `/api`, `/mcp`, `/sse`, `/messages`, `/qr` and `/media`; `0` disables |
+| `ALERT_WHATSAPP_TO` | empty | Comma-separated phone numbers/JIDs that receive WhatsApp health alerts; disabled when empty |
+| `ALERT_WHATSAPP_ACCOUNT` | empty | Account id used to send health alerts; defaults to the first connected account |
+| `ALERT_CHECK_INTERVAL_MS` | `60000` | How often health warnings are checked (minimum 5 seconds) |
+| `INBOUND_SILENCE_ALERT_HOURS` | `24` | Warn after this many hours with no inbound message; `0` disables |
 | `STATIC_SITE_DIR` | empty | Optional directory to serve at `/`; disabled when unset |
 | `SKIP_WHATSAPP_INIT` | `false` | Skip WhatsApp socket connections for UI/API development |
 | `INSTALL_FFMPEG` | `false` | Docker build arg only. `true` installs ffmpeg for `view_media` audio → MP3 |
@@ -220,6 +224,8 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 - **The phone stops showing WhatsApp notifications while the MCP bridge is connected.** Baileys defaults `markOnlineOnConnect` to `true`, which announces the linked device as available and makes WhatsApp suppress phone push notifications. Every account socket now sets it to `false` so MCP/CRM still receive messages while phone notifications keep working.
 
 See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) for the exact log signatures, self-send verification, backup commands and manual recovery steps.
+
+See [`docs/MONITORING.md`](docs/MONITORING.md) for health diagnostics, warning fields and WhatsApp alert delivery.
 
 ## Testing
 

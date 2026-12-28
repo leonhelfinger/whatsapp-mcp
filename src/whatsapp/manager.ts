@@ -52,6 +52,7 @@ import {
 } from './outbound-media.js';
 import { resolveQuotedMessage } from './quoted.js';
 import { WHATSAPP_SOCKET_OPTIONS } from './socket-options.js';
+import { noteConnectionEvent } from '../health.js';
 
 export interface AccountRuntime {
   accountId: string;
@@ -586,6 +587,7 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
   sock.ev.on('creds.update', saveCreds);
 
   sock.ev.on('connection.update', async (update) => {
+    noteConnectionEvent();
     if (rt.stopped) return;
     const { connection, lastDisconnect, qr } = update;
 
