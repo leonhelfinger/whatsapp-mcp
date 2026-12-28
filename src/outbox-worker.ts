@@ -1,5 +1,6 @@
 import { logger } from './logger.js';
 import { emitAppEvent } from './events.js';
+import { maybeRecordHealthSnapshot } from './analytics.js';
 import { recordOutboundAudit } from './outbound-controls.js';
 import { markOutboundDraftFailed, markOutboundDraftSent } from './outbound-drafts.js';
 import {
@@ -287,6 +288,7 @@ export interface WorkerTickResult {
   remindersSatisfied: number;
   remindersDue: number;
   outbox: ProcessOutboxResult;
+  healthSnapshotRecorded: boolean;
 }
 
 /** One worker pass: update reminder states, then deliver due outbox items. */
@@ -296,10 +298,17 @@ export async function runWorkerTick(
   const now = options.now ?? Date.now();
   const reminders = refreshReminders(now);
   const outbox = await processOutboxOnce({ ...options, now });
+  let healthSnapshotRecorded = false;
+  try {
+    healthSnapshotRecorded = maybeRecordHealthSnapshot(now);
+  } catch (err) {
+    logger.warn({ err }, '[health] Could not record health snapshot');
+  }
   return {
     remindersSatisfied: reminders.satisfied,
     remindersDue: reminders.due,
     outbox,
+    healthSnapshotRecorded,
   };
 }
 

@@ -253,6 +253,41 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
     CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_endpoint
       ON webhook_deliveries(endpoint_id, created_at DESC);
 
+    CREATE TABLE IF NOT EXISTS chat_tasks (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      chat_jid TEXT NOT NULL,
+      chat_name TEXT,
+      title TEXT NOT NULL,
+      notes TEXT,
+      due_at INTEGER,
+      assigned_to TEXT,
+      status TEXT NOT NULL DEFAULT 'open',
+      created_by TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      completed_at INTEGER
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_chat_tasks_chat
+      ON chat_tasks(account_id, chat_jid, status, due_at);
+    CREATE INDEX IF NOT EXISTS idx_chat_tasks_status
+      ON chat_tasks(status, due_at);
+
+    CREATE TABLE IF NOT EXISTS health_snapshots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at INTEGER NOT NULL,
+      accounts_connected INTEGER NOT NULL DEFAULT 0,
+      accounts_total INTEGER NOT NULL DEFAULT 0,
+      outbox_pending INTEGER NOT NULL DEFAULT 0,
+      outbox_failed INTEGER NOT NULL DEFAULT 0,
+      reminders_due INTEGER NOT NULL DEFAULT 0,
+      drafts_pending INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_health_snapshots_created
+      ON health_snapshots(created_at DESC);
+
     CREATE TABLE IF NOT EXISTS chats (
       jid TEXT PRIMARY KEY,
       name TEXT,

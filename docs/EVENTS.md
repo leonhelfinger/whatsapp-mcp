@@ -30,6 +30,10 @@ one, and no events are pushed to a session until it calls `subscribe_events`.
 | `outbox.failed` | An outbox item failed permanently or exhausted attempts | account / recipient JID | `outbox_id`, `attempts`, `error`, `permanent`, `reason`, `draft_id` |
 | `reminder.due` | A reminder moved from `pending` to `due` | account / chat JID | `reminder_id`, `message`, `condition`, `due_at` |
 | `reminder.satisfied` | A `no_reply` reminder saw an inbound reply | account / chat JID | `reminder_id`, `message`, `condition`, `due_at` |
+| `task.created` | A thread task is created | account / chat JID | `task_id`, `title`, `due_at`, `assigned_to`, `status` |
+| `task.updated` | A task is edited (not a transition to done) | account / chat JID | `task_id`, `title`, `status`, `due_at`, `assigned_to`, `previous_status` |
+| `task.completed` | A task moves to `done` | account / chat JID | `task_id`, `title`, `status`, `due_at`, `assigned_to`, `previous_status` |
+| `task.deleted` | A task is deleted | account / chat JID | `task_id`, `title`, `status` |
 | `profile.updated` | A contact/group profile was updated or rebuilt | account / profile JID | profile payload (`jid`, `account_id`, `needs_ai_refresh`, ...) |
 | `account.updated` | A WhatsApp account connection state changed | account / `null` | status payload (`accountId`, `connected`, `state`, ...) |
 | `automation.triggered` | Reserved for the automation-rules feature | account / chat JID | rule id, trigger, actions |
@@ -55,7 +59,7 @@ Envelope delivered to both push subscribers and webhooks:
 ```
 
 Event names can be filtered exactly or with prefix wildcards:
-`message.*`, `draft.*`, `outbox.*`, `reminder.*`, or `*` for everything.
+`message.*`, `draft.*`, `outbox.*`, `reminder.*`, `task.*`, or `*` for everything.
 Webhook filters accept only real event names/prefixes; push subscriptions
 reject unknown names with an error.
 

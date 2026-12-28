@@ -87,6 +87,16 @@ export const TOOL_SCOPES: Record<string, ApiScope> = {
   delete_webhook: 'admin',
   list_webhook_deliveries: 'admin',
   retry_webhook_delivery: 'admin',
+
+  // Thread tasks
+  create_task: 'draft',
+  list_tasks: 'read',
+  update_task: 'draft',
+  complete_task: 'draft',
+  delete_task: 'draft',
+
+  // Analytics
+  get_analytics: 'read',
 };
 
 export function requiredScopeForTool(toolName: string): ApiScope {

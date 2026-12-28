@@ -46,7 +46,7 @@ export function registerPushTools(server: McpServer, ctx: McpToolContext): void 
         .array(z.string())
         .optional()
         .describe(
-          'Event names or wildcards to push (default: ["message.received"]). Available: message.received, message.sent, draft.created/updated/approved/sent/rejected/cancelled/failed, outbox.queued/sent/failed, reminder.due/satisfied, profile.updated, account.updated, automation.triggered'
+          'Event names or wildcards to push (default: ["message.received"]). Available: message.received, message.sent, draft.created/updated/approved/sent/rejected/cancelled/failed, outbox.queued/sent/failed, reminder.due/satisfied, task.created/updated/completed/deleted, profile.updated, account.updated, automation.triggered'
         ),
       account: z
         .string()

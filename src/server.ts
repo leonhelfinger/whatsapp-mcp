@@ -43,11 +43,14 @@ import { registerProfileRoutes } from './routes/profiles.js';
 import { registerQrRoute } from './routes/qr.js';
 import { registerInsightRoutes } from './routes/insights.js';
 import { registerOutboundDraftRoutes } from './routes/outbound-drafts.js';
+import { registerTaskRoutes } from './routes/tasks.js';
+import { registerAnalyticsRoutes } from './routes/analytics.js';
 import { APP_VERSION } from './version.js';
 import { getHealthDiagnostics } from './health.js';
 import { countOutbox } from './outbound-outbox.js';
 import { getQuietHoursStatus, serializeQuietHoursStatus } from './quiet-hours.js';
 import { countDueReminders } from './reminders.js';
+import { countOpenTasks, countOverdueTasks } from './tasks.js';
 import { registerOutboxRoutes } from './routes/outbox.js';
 import {
   downloadAndSaveMedia,
@@ -412,6 +415,10 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       reminders: {
         due: countDueReminders(),
       },
+      tasks: {
+        open: countOpenTasks(),
+        overdue: countOverdueTasks(),
+      },
       quiet_hours: serializeQuietHoursStatus(getQuietHoursStatus()),
     });
   });
@@ -489,6 +496,8 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   registerInsightRoutes(app);
   registerOutboundDraftRoutes(app);
   registerOutboxRoutes(app);
+  registerTaskRoutes(app);
+  registerAnalyticsRoutes(app);
 
   app.get('/', (req, res) => {
     if (req.headers['mcp-session-id']) {

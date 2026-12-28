@@ -10,7 +10,7 @@
 
 A self-hosted WhatsApp MCP server with a contact intelligence CRM. It runs on Node.js 20+, TypeScript, Express, Baileys and SQLite, and exists for two reasons: generic LLM replies sound like a stranger, and single-socket WhatsApp bridges stop working once you add a second number.
 
-The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 58 MCP tools.
+The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 64 MCP tools.
 
 ![Contact Intelligence CRM showing a contact profile, writing style metrics and a six-month activity chart](docs/assets/profiles-crm.webp)
 
@@ -21,7 +21,7 @@ The server combines multi-account WhatsApp access with per-contact writing profi
 ```mermaid
 flowchart LR
   C[MCP client] -->|Streamable HTTP or SSE| S[Express server]
-  S --> T[58 MCP tools]
+  S --> T[64 MCP tools]
   S --> UI["CRM UI /profiles"]
   T --> P[Profile engine]
   T --> W[Baileys sockets]
@@ -145,6 +145,8 @@ Outbound deliveries are also paced and durable: **quiet hours** (`QUIET_HOURS_ST
 
 For server-initiated integrations, MCP clients that support `notifications/message` can call `subscribe_events` and receive matching events (new messages, draft/outbox/reminder events) pushed by the server instead of polling. Admin keys can register signed HTTP webhooks (`create_webhook`) with HMAC-SHA256 signatures and automatic retries. See [`docs/EVENTS.md`](docs/EVENTS.md).
 
+For follow-up work, **thread-level tasks** attach multiple tasks (title, notes, due date, assignee, status) to any chat; `get_inbox` surfaces open and overdue tasks alongside due reminders. **Analytics** (`get_analytics`, `/api/analytics`) summarize message volume, first-response times, awaiting/stale chats, busiest conversations, the profile AI-refresh queue, outbox/draft/reminder counts and health-snapshot history. See [`docs/TASKS.md`](docs/TASKS.md) and [`docs/ANALYTICS.md`](docs/ANALYTICS.md).
+
 ### Multiple numbers, one URL
 
 ![WhatsApp Accounts dialog showing the shared MCP URL, Connected, Connecting, Scan QR Code and Disconnected states and a local QR pairing view](docs/assets/multi-account.webp)
@@ -172,7 +174,7 @@ Start with these:
 | `wait_for_messages` | Long-poll for the next incoming message with a resumable cursor instead of repeatedly calling the history feed |
 
 <details>
-<summary>Full MCP tool reference (58 tools)</summary>
+<summary>Full MCP tool reference (64 tools)</summary>
 
 **Accounts and sync**
 
@@ -249,6 +251,22 @@ Start with these:
 | `delete_webhook` | Delete a webhook endpoint (pending deliveries are marked failed) |
 | `list_webhook_deliveries` | Inspect webhook delivery attempts, status codes, errors and next retry times |
 | `retry_webhook_delivery` | Retry a failed webhook delivery manually |
+
+**Thread tasks**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `create_task` | Create a task on a chat with optional notes, due date and assignee |
+| `list_tasks` | List tasks by chat/status (open, overdue, done, cancelled, all) with counts |
+| `update_task` | Change a task's title, notes, due date, assignee or status |
+| `complete_task` | Mark a task done |
+| `delete_task` | Delete a task |
+
+**Analytics**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `get_analytics` | Period analytics: daily message counts, first-response stats, chat health, busiest chats, profile refresh queue, outbox/drafts/reminders, health history and insights |
 
 **Conversation recall and memory**
 
@@ -343,6 +361,7 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 | `WEBHOOK_RETRY_BASE_MS` | `30000` | Base delay for webhook retry backoff (capped at 10 minutes) |
 | `WEBHOOK_MAX_ATTEMPTS` | `5` | Attempts before a webhook delivery is marked failed |
 | `WEBHOOK_TIMEOUT_MS` | `10000` | Per-attempt HTTP timeout for webhook deliveries |
+| `HEALTH_SNAPSHOT_INTERVAL_MS` | `300000` | How often the worker records a health snapshot (1 minute – 24 hours; snapshots kept 90 days) |
 | `CRM_PASSWORD` | empty | Dedicated password for the `/profiles` browser Auth Wall. When empty, `API_KEY` is the fallback; if both are empty, the first visit to `/profiles` offers first-run password setup (stored as a scrypt hash in SQLite) |
 | `CRM_SESSION_TTL_MS` | `604800000` | Lifetime of the signed `wa_crm_session` cookie in milliseconds (7 days by default) |
 | `STORAGE_DIR` | `./data` | SQLite database, WhatsApp auth state and downloaded media |
@@ -374,6 +393,7 @@ See [`docs/BACKUPS.md`](docs/BACKUPS.md) for backup/restore commands, the smoke 
 See [`docs/ACCESS_CONTROL.md`](docs/ACCESS_CONTROL.md) for scoped API keys and [`docs/DRAFTS.md`](docs/DRAFTS.md) for the draft-and-confirm workflow.
 See [`docs/SCHEDULING.md`](docs/SCHEDULING.md) for quiet hours, the durable outbox, scheduled sends and reminders.
 See [`docs/EVENTS.md`](docs/EVENTS.md) for the event reference, MCP push subscriptions and signed webhooks.
+See [`docs/TASKS.md`](docs/TASKS.md) for thread-level tasks and [`docs/ANALYTICS.md`](docs/ANALYTICS.md) for metrics and health snapshots.
 
 ## Testing
 
@@ -381,7 +401,7 @@ See [`docs/EVENTS.md`](docs/EVENTS.md) for the event reference, MCP push subscri
 npm run typecheck && npm run build && npm test
 ```
 
-Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, event bridge/webhook signing and retries, MCP push subscriptions (including Streamable HTTP), backups/restore and the uptime probe logic. CI runs the same commands on Node 20 and 22.
+Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, thread tasks, analytics/health snapshots, event bridge/webhook signing and retries, MCP push subscriptions (including Streamable HTTP), backups/restore and the uptime probe logic. CI runs the same commands on Node 20 and 22.
 
 ## Disclaimer
 
