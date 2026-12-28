@@ -74,6 +74,60 @@ Install cloudflared as a service on the host, or run it under systemd alongside 
 - **Local QR only.** Pairing codes are rendered locally as SVG at `/api/accounts/:id/qr.svg` (authenticated) and inline on `/qr`; no pairing data is sent to a third-party image host.
 - **Misconfiguration warning.** If `PUBLIC_URL` is non-localhost and neither `CRM_PASSWORD` nor `API_KEY` is set, startup logs a loud pino warning that the browser CRM, API and media are unprotected.
 
+## Scoped keys, quiet hours and systemd environment files
+
+Keep secrets out of the unit file. Put the production settings in a root-only
+environment file and load it through a systemd drop-in:
+
+```bash
+sudo install -d -m 750 /etc/whatsapp-mcp
+sudo install -m 600 /dev/null /etc/whatsapp-mcp/access-control.env
+sudoedit /etc/whatsapp-mcp/access-control.env
+
+sudo install -d /etc/systemd/system/whatsapp-mcp.service.d
+printf '%s\n' '[Service]' 'EnvironmentFile=/etc/whatsapp-mcp/access-control.env' \
+  | sudo tee /etc/systemd/system/whatsapp-mcp.service.d/30-access-control.conf
+sudo systemctl daemon-reload
+sudo systemctl restart whatsapp-mcp
+```
+
+Minimal contents of `access-control.env` (generate each token with
+`openssl rand -hex 24`):
+
+```bash
+API_KEYS=reader:read:READER_TOKEN;assistant:read,draft,send:ASSISTANT_TOKEN;operator:admin:OPERATOR_TOKEN
+CRM_PASSWORD=A_LONG_BROWSER_PASSWORD
+QUIET_HOURS_START=22:00
+QUIET_HOURS_END=07:00
+QUIET_HOURS_TZ=Asia/Makassar
+# Optional: require human approval for direct sends (see docs/DRAFTS.md)
+# OUTBOUND_CONFIRMATION=required
+```
+
+Notes:
+
+- **Roll out keys and clients together.** Once `API_KEYS` is set, `/mcp`, `/sse`
+  and `/messages` return `401` without a valid token. Update every MCP client
+  to send `Authorization: Bearer <token>` (or `X-API-Key`) in the same change,
+  using the least scope it needs: `reader` for read-only agents, `assistant`
+  (`read,draft,send`) for a normal personal assistant, `operator` (`admin`) for
+  sync, webhooks, automations and QR pairing. See
+  [`docs/ACCESS_CONTROL.md`](../docs/ACCESS_CONTROL.md).
+- **The browser CRM** still signs in at `/profiles` with `CRM_PASSWORD`; without
+  it, the browser has no way to log in when only `API_KEYS` is set.
+- **`/health` stays public** but returns only basic status; send a key to see
+  accounts, quiet hours and outbox diagnostics. The uptime probe therefore
+  keeps working.
+- **Quiet hours** defer non-forced outbound sends to the next allowed time.
+  See [`docs/SCHEDULING.md`](../docs/SCHEDULING.md).
+- **Verify after restart**: `curl -H "Authorization: Bearer $OPERATOR_TOKEN"
+  http://127.0.0.1:8080/health` shows `quiet_hours` and account details, and
+  `API_KEY=$OPERATOR_TOKEN npm run smoke -- --base-url https://your-host`
+  confirms MCP tools plus `/profiles`.
+- **Rotate** by editing the environment file and restarting the service; old
+  tokens stop working immediately. `CRM_SESSION_TTL_MS` controls how long
+  browser sessions remain valid (default seven days).
+
 ## Optional extras
 
 - **MP3 for `view_media`**: `sudo apt-get install -y ffmpeg` on Debian/Armbian. Without ffmpeg, audio stays in WhatsApp's original OGG/M4A format.

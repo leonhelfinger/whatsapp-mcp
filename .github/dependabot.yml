@@ -29,6 +29,11 @@ updates:
       - dependency-name: "link-preview-js"
         update-types:
           - "version-update:semver-major"
+      # better-sqlite3 13 requires Node >=22 and conflicts with Baileys'
+      # peer range (^11.0.0 || ^12.11.1). Revisit when both support it.
+      - dependency-name: "better-sqlite3"
+        update-types:
+          - "version-update:semver-major"
     labels:
       - dependencies
       - npm
