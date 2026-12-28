@@ -6,6 +6,13 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `npm run db:backup` and `npm run db:restore` scripts: online SQLite backup with an integrity check and message count, a guarded restore (`--confirm`) that saves the current database as `.pre-restore-<timestamp>.db` first, and a CI restore drill in `tests/backup-restore.test.ts`.
+- `npm run smoke` post-deploy check covering `/health`, `/profiles`, and an MCP client session with `tools/list` plus required tools.
+- GitHub-hosted `Uptime probe` workflow (every 15 minutes) that opens or updates an alert issue when the public `/health` endpoint fails and comments/closes it after recovery.
+- `docs/BACKUPS.md` covering backups, restore, the smoke test and the external probe.
+
 ### Fixed
 
 - Add `link-preview-js` 4.0.4 (Baileys 7.3's optional peer) so URL previews stop failing with `Cannot find package 'link-preview-js'`.

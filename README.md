@@ -309,6 +309,7 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) for the exact log signatures, self-send verification, backup commands and manual recovery steps.
 
 See [`docs/MONITORING.md`](docs/MONITORING.md) for health diagnostics, warning fields and WhatsApp alert delivery.
+See [`docs/BACKUPS.md`](docs/BACKUPS.md) for backup/restore commands, the smoke test and the external uptime probe.
 
 ## Testing
 
