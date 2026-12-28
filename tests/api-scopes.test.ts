@@ -241,7 +241,7 @@ describe('scoped API keys and draft approvals over HTTP', () => {
   it('denies read-only keys the draft and send scopes before touching WhatsApp', async () => {
     const reader = await connectMcp(READ_TOKEN);
     const { tools } = await reader.listTools();
-    assert.equal(tools.length, 70);
+    assert.equal(tools.length, 72);
     assert.equal(tools.some((tool) => tool.name === 'create_outbound_draft'), true);
 
     const readResult = await reader.callTool({ name: 'list_whatsapp_accounts', arguments: {} });

@@ -16,6 +16,7 @@ import { registerProfileTools } from './tools/profiles.js';
 import { registerPushTools } from './tools/push.js';
 import { registerRecallTools } from './tools/recall.js';
 import { registerReminderTools } from './tools/reminders.js';
+import { registerSemanticTools } from './tools/semantic.js';
 import { registerTaskTools } from './tools/tasks.js';
 import { registerWebhookTools } from './tools/webhooks.js';
 import { registerWorkflowTools } from './tools/workflow.js';
@@ -67,6 +68,7 @@ export function createWhatsAppMcpServer(options: CreateMcpServerOptions = {}): M
   registerTaskTools(server, ctx);
   registerAnalyticsTools(server, ctx);
   registerAutomationTools(server, ctx);
+  registerSemanticTools(server, ctx);
   registerRecallTools(server, ctx);
   registerWorkflowTools(server, ctx);
 

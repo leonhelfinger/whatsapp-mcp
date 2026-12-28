@@ -10,7 +10,7 @@
 
 A self-hosted WhatsApp MCP server with a contact intelligence CRM. It runs on Node.js 20+, TypeScript, Express, Baileys and SQLite, and exists for two reasons: generic LLM replies sound like a stranger, and single-socket WhatsApp bridges stop working once you add a second number.
 
-The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 70 MCP tools.
+The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 72 MCP tools.
 
 ![Contact Intelligence CRM showing a contact profile, writing style metrics and a six-month activity chart](docs/assets/profiles-crm.webp)
 
@@ -21,7 +21,7 @@ The server combines multi-account WhatsApp access with per-contact writing profi
 ```mermaid
 flowchart LR
   C[MCP client] -->|Streamable HTTP or SSE| S[Express server]
-  S --> T[70 MCP tools]
+  S --> T[72 MCP tools]
   S --> UI["CRM UI /profiles"]
   T --> P[Profile engine]
   T --> W[Baileys sockets]
@@ -149,6 +149,8 @@ For follow-up work, **thread-level tasks** attach multiple tasks (title, notes, 
 
 Admin keys can define **event-driven automation rules** (`create_automation_rule`): on live `message_received`/`message_sent` events matching text/regex, chat/sender, group or media conditions, they can set a workflow task, pin/mute/snooze a chat, add a profile tag or create a reminder, then emit `automation.triggered`. Rules **never send WhatsApp messages**; use `test_automation_rule` for a dry run and `list_automation_runs` to audit. See [`docs/AUTOMATIONS.md`](docs/AUTOMATIONS.md).
 
+**Semantic memory** (`semantic_search`, `index_semantic_memory`) finds messages and saved conversation memories that sound like a natural-language query rather than exact keywords. It works offline out of the box with local hashed n-gram embeddings; point `EMBEDDINGS_PROVIDER=openai` at any OpenAI-compatible `/embeddings` endpoint for model-based vectors. Conversation summaries remain available through `get_conversation_digest`. See [`docs/SEMANTIC_MEMORY.md`](docs/SEMANTIC_MEMORY.md).
+
 ### Multiple numbers, one URL
 
 ![WhatsApp Accounts dialog showing the shared MCP URL, Connected, Connecting, Scan QR Code and Disconnected states and a local QR pairing view](docs/assets/multi-account.webp)
@@ -176,7 +178,7 @@ Start with these:
 | `wait_for_messages` | Long-poll for the next incoming message with a resumable cursor instead of repeatedly calling the history feed |
 
 <details>
-<summary>Full MCP tool reference (70 tools)</summary>
+<summary>Full MCP tool reference (72 tools)</summary>
 
 **Accounts and sync**
 
@@ -281,6 +283,13 @@ Start with these:
 | `test_automation_rule` | Dry-run a rule against a sample message (no writes or events) |
 | `list_automation_runs` | Audit recent rule runs and applied action results |
 
+**Semantic memory**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `semantic_search` | Similarity search over indexed messages and saved conversation memories, with kind/chat/account/min-score filters and automatic recent indexing |
+| `index_semantic_memory` | Backfill or refresh embeddings for messages and memories (draft scope); reports remaining work and provider/index stats |
+
 **Conversation recall and memory**
 
 | Tool | Purpose |
@@ -375,6 +384,11 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 | `WEBHOOK_MAX_ATTEMPTS` | `5` | Attempts before a webhook delivery is marked failed |
 | `WEBHOOK_TIMEOUT_MS` | `10000` | Per-attempt HTTP timeout for webhook deliveries |
 | `HEALTH_SNAPSHOT_INTERVAL_MS` | `300000` | How often the worker records a health snapshot (1 minute – 24 hours; snapshots kept 90 days) |
+| `EMBEDDINGS_PROVIDER` | `hash` | Semantic embedding backend: `hash` (offline hashed n-gram vectors) or `openai` (any OpenAI-compatible `/embeddings` endpoint) |
+| `EMBEDDINGS_MODEL` | `text-embedding-3-small` (`openai`) | Model name sent to the OpenAI-compatible endpoint; ignored by `hash` |
+| `EMBEDDINGS_BASE_URL` | `https://api.openai.com/v1` | Base URL for `EMBEDDINGS_PROVIDER=openai` (for example `http://localhost:11434/v1` for Ollama) |
+| `EMBEDDINGS_API_KEY` | empty | Bearer token for the OpenAI-compatible endpoint (optional for local endpoints) |
+| `EMBEDDINGS_TIMEOUT_MS` | `15000` | Per-request timeout for remote embeddings (1 s – 120 s) |
 | `CRM_PASSWORD` | empty | Dedicated password for the `/profiles` browser Auth Wall. When empty, `API_KEY` is the fallback; if both are empty, the first visit to `/profiles` offers first-run password setup (stored as a scrypt hash in SQLite) |
 | `CRM_SESSION_TTL_MS` | `604800000` | Lifetime of the signed `wa_crm_session` cookie in milliseconds (7 days by default) |
 | `STORAGE_DIR` | `./data` | SQLite database, WhatsApp auth state and downloaded media |
@@ -408,6 +422,7 @@ See [`docs/SCHEDULING.md`](docs/SCHEDULING.md) for quiet hours, the durable outb
 See [`docs/EVENTS.md`](docs/EVENTS.md) for the event reference, MCP push subscriptions and signed webhooks.
 See [`docs/TASKS.md`](docs/TASKS.md) for thread-level tasks and [`docs/ANALYTICS.md`](docs/ANALYTICS.md) for metrics and health snapshots.
 See [`docs/AUTOMATIONS.md`](docs/AUTOMATIONS.md) for event-driven automation rules and their safety boundaries.
+See [`docs/SEMANTIC_MEMORY.md`](docs/SEMANTIC_MEMORY.md) for embedding providers, indexing, search and privacy notes.
 
 ## Testing
 
@@ -415,7 +430,7 @@ See [`docs/AUTOMATIONS.md`](docs/AUTOMATIONS.md) for event-driven automation rul
 npm run typecheck && npm run build && npm test
 ```
 
-Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, thread tasks, analytics/health snapshots, automation rules, event bridge/webhook signing and retries, MCP push subscriptions (including Streamable HTTP), backups/restore and the uptime probe logic. CI runs the same commands on Node 20 and 22.
+Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, thread tasks, analytics/health snapshots, automation rules, semantic embeddings/search, event bridge/webhook signing and retries, MCP push subscriptions (including Streamable HTTP), backups/restore and the uptime probe logic. CI runs the same commands on Node 20 and 22.
 
 ## Disclaimer
 

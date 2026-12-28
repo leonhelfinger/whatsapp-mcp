@@ -105,6 +105,10 @@ export const TOOL_SCOPES: Record<string, ApiScope> = {
   delete_automation_rule: 'admin',
   test_automation_rule: 'admin',
   list_automation_runs: 'admin',
+
+  // Semantic memory
+  semantic_search: 'read',
+  index_semantic_memory: 'draft',
 };
 
 export function requiredScopeForTool(toolName: string): ApiScope {

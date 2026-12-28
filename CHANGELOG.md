@@ -34,6 +34,9 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 - Automation rules (admin only): `automation_rules` + `automation_runs` tables, MCP tools `create_automation_rule`, `list_automation_rules`, `update_automation_rule`, `delete_automation_rule`, `test_automation_rule` (dry run) and `list_automation_runs`.
 - Rule engine (`src/automations.ts`): live `message_received`/`message_sent` triggers, account scope, AND conditions (`text_contains`, `text_matches`, `chat_jid`/`chat_contains`, `sender_jid`/`sender_contains`, `is_group`, `has_media`), 1–10 actions (`set_workflow_task`, `pin_chat`, `mute_chat`, `snooze_chat`, `add_profile_tag`, `create_reminder`), `{text}`/`{sender_name}`/`{sender_jid}`/`{chat_jid}`/`{account_id}`/`{message_id}` placeholders, per-message dedupe, per-action applied/skipped/failed results and `automation.triggered` events. Rules never send WhatsApp messages.
 - Message events now include `is_group` and `has_media` for conditions and integrations; `docs/AUTOMATIONS.md` documents triggers, conditions, actions, templates, dedupe, safety boundaries and limitations.
+- Semantic memory: `semantic_embeddings` table plus local embedding provider (`hash-ngram-v1`, 384-dim feature-hashed word/bigram/character n-gram vectors, offline and deterministic) and optional OpenAI-compatible provider (`EMBEDDINGS_PROVIDER=openai`, `EMBEDDINGS_BASE_URL`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_API_KEY`, `EMBEDDINGS_TIMEOUT_MS`).
+- MCP tools `semantic_search` (read; cosine similarity over indexed messages and saved conversation memories, kind/chat/account/min-score filters, auto-indexes up to 200 recent items) and `index_semantic_memory` (draft; backfill/refresh with text-hash skip, force option and remaining counts).
+- Semantic REST routes `GET /api/semantic/search`, `GET /api/semantic/status` (read) and `POST /api/semantic/index` (admin/browser), plus `docs/SEMANTIC_MEMORY.md` covering providers, indexing, thresholds, privacy and limitations.
 
 ### Fixed
 
@@ -43,7 +46,7 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 
 ### Changed
 
-- MCP tool count is now 70 (35 + 6 draft + 4 outbox/scheduling + 4 reminder + 3 push-subscription + 6 webhook + 5 task + 1 analytics + 6 automation tools); server instructions explain confirmation mode, drafts, scoped-key permission errors, push subscriptions, webhooks, tasks, analytics and automation rules.
+- MCP tool count is now 72 (35 + 6 draft + 4 outbox/scheduling + 4 reminder + 3 push-subscription + 6 webhook + 5 task + 1 analytics + 6 automation + 2 semantic tools); server instructions explain confirmation mode, drafts, scoped-key permission errors, push subscriptions, webhooks, tasks, analytics, automation rules and semantic memory.
 - `outbound_audit` gained an `auth_label` column (auto-migrated) and `drafted` audit status.
 
 ## [2.0.0] - 2026-12-28

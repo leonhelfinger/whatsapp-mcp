@@ -37,8 +37,8 @@ Scopes are hierarchical, so a higher scope includes the lower ones:
 
 | Scope | Includes | Use it for |
 | :--- | :--- | :--- |
-| `read` | — | Research/recall agents and dashboards: reading chats, profiles, media, inbox, analytics, tasks, drafts, outbox, reminders and audit logs; subscribing to MCP push events |
-| `draft` | `read` | Agents that update profiles/notes/workflow, create or edit outbound drafts, manage reminders and thread tasks, but never send |
+| `read` | — | Research/recall agents and dashboards: reading chats, profiles, media, inbox, analytics, tasks, drafts, outbox, reminders, semantic search and audit logs; subscribing to MCP push events |
+| `draft` | `read` | Agents that update profiles/notes/workflow, create or edit outbound drafts, manage reminders and thread tasks, build semantic indexes, but never send |
 | `send` | `read`, `draft` | The normal personal assistant: draft, confirm and send WhatsApp messages, media and reactions, schedule/retry outbox items, manage opt-outs |
 | `admin` | `read`, `draft`, `send` | Operators: history sync, CRM mutations, QR pairing, webhook management, automation rules, future key management |
 
@@ -62,6 +62,8 @@ API key "reader" has scopes: read. Ask the operator for a key with the "send" sc
 | Update contact profile, rebuild baseline, save conversation memory, update chat workflow, mark chat read; create/complete/cancel reminders | `draft` |
 | Create, edit, cancel outbound drafts; edit a draft via CRM for browser sessions | `draft` |
 | Create, update, complete and delete thread tasks (`create_task`, `update_task`, `complete_task`, `delete_task`) | `draft` |
+| Build/refresh the semantic index (`index_semantic_memory`; `POST /api/semantic/index`) | `draft` / admin for REST |
+| Semantic search (`semantic_search`; `GET /api/semantic/search`, `GET /api/semantic/status`) | `read` |
 | Send text/media/reactions, send or confirm outbound drafts, schedule messages, retry/cancel outbox items, set/clear outbound opt-outs | `send` |
 | `sync_whatsapp_data`, `sync_chat_history`, `sync_all_chats_history` | `admin` |
 | Webhook management (`create_webhook`, `list_webhooks`, `update_webhook`, `delete_webhook`, `list_webhook_deliveries`, `retry_webhook_delivery`) | `admin` |

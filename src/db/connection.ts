@@ -318,6 +318,23 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
     CREATE INDEX IF NOT EXISTS idx_automation_runs_rule
       ON automation_runs(rule_id, matched_at DESC);
 
+    CREATE TABLE IF NOT EXISTS semantic_embeddings (
+      kind TEXT NOT NULL,
+      ref_id TEXT NOT NULL,
+      account_id TEXT NOT NULL DEFAULT 'default',
+      chat_jid TEXT,
+      model TEXT NOT NULL,
+      dim INTEGER NOT NULL,
+      vector BLOB NOT NULL,
+      text_hash TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (kind, ref_id, model)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_semantic_embeddings_account
+      ON semantic_embeddings(account_id, kind, model);
+
     CREATE TABLE IF NOT EXISTS chats (
       jid TEXT PRIMARY KEY,
       name TEXT,
