@@ -97,6 +97,14 @@ export const TOOL_SCOPES: Record<string, ApiScope> = {
 
   // Analytics
   get_analytics: 'read',
+
+  // Automation rules (admin only)
+  create_automation_rule: 'admin',
+  list_automation_rules: 'admin',
+  update_automation_rule: 'admin',
+  delete_automation_rule: 'admin',
+  test_automation_rule: 'admin',
+  list_automation_runs: 'admin',
 };
 
 export function requiredScopeForTool(toolName: string): ApiScope {

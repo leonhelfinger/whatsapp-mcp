@@ -10,7 +10,7 @@
 
 A self-hosted WhatsApp MCP server with a contact intelligence CRM. It runs on Node.js 20+, TypeScript, Express, Baileys and SQLite, and exists for two reasons: generic LLM replies sound like a stranger, and single-socket WhatsApp bridges stop working once you add a second number.
 
-The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 64 MCP tools.
+The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 70 MCP tools.
 
 ![Contact Intelligence CRM showing a contact profile, writing style metrics and a six-month activity chart](docs/assets/profiles-crm.webp)
 
@@ -21,7 +21,7 @@ The server combines multi-account WhatsApp access with per-contact writing profi
 ```mermaid
 flowchart LR
   C[MCP client] -->|Streamable HTTP or SSE| S[Express server]
-  S --> T[64 MCP tools]
+  S --> T[70 MCP tools]
   S --> UI["CRM UI /profiles"]
   T --> P[Profile engine]
   T --> W[Baileys sockets]
@@ -147,6 +147,8 @@ For server-initiated integrations, MCP clients that support `notifications/messa
 
 For follow-up work, **thread-level tasks** attach multiple tasks (title, notes, due date, assignee, status) to any chat; `get_inbox` surfaces open and overdue tasks alongside due reminders. **Analytics** (`get_analytics`, `/api/analytics`) summarize message volume, first-response times, awaiting/stale chats, busiest conversations, the profile AI-refresh queue, outbox/draft/reminder counts and health-snapshot history. See [`docs/TASKS.md`](docs/TASKS.md) and [`docs/ANALYTICS.md`](docs/ANALYTICS.md).
 
+Admin keys can define **event-driven automation rules** (`create_automation_rule`): on live `message_received`/`message_sent` events matching text/regex, chat/sender, group or media conditions, they can set a workflow task, pin/mute/snooze a chat, add a profile tag or create a reminder, then emit `automation.triggered`. Rules **never send WhatsApp messages**; use `test_automation_rule` for a dry run and `list_automation_runs` to audit. See [`docs/AUTOMATIONS.md`](docs/AUTOMATIONS.md).
+
 ### Multiple numbers, one URL
 
 ![WhatsApp Accounts dialog showing the shared MCP URL, Connected, Connecting, Scan QR Code and Disconnected states and a local QR pairing view](docs/assets/multi-account.webp)
@@ -174,7 +176,7 @@ Start with these:
 | `wait_for_messages` | Long-poll for the next incoming message with a resumable cursor instead of repeatedly calling the history feed |
 
 <details>
-<summary>Full MCP tool reference (64 tools)</summary>
+<summary>Full MCP tool reference (70 tools)</summary>
 
 **Accounts and sync**
 
@@ -267,6 +269,17 @@ Start with these:
 | Tool | Purpose |
 | :--- | :--- |
 | `get_analytics` | Period analytics: daily message counts, first-response stats, chat health, busiest chats, profile refresh queue, outbox/drafts/reminders, health history and insights |
+
+**Automation rules (admin only)**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `create_automation_rule` | Create a rule from a message trigger, AND conditions and safe local actions |
+| `list_automation_rules` | List rules with trigger counts and last-run times |
+| `update_automation_rule` | Edit rule name, description, scope, trigger, conditions, actions or enabled state |
+| `delete_automation_rule` | Delete a rule (run history kept) |
+| `test_automation_rule` | Dry-run a rule against a sample message (no writes or events) |
+| `list_automation_runs` | Audit recent rule runs and applied action results |
 
 **Conversation recall and memory**
 
@@ -394,6 +407,7 @@ See [`docs/ACCESS_CONTROL.md`](docs/ACCESS_CONTROL.md) for scoped API keys and [
 See [`docs/SCHEDULING.md`](docs/SCHEDULING.md) for quiet hours, the durable outbox, scheduled sends and reminders.
 See [`docs/EVENTS.md`](docs/EVENTS.md) for the event reference, MCP push subscriptions and signed webhooks.
 See [`docs/TASKS.md`](docs/TASKS.md) for thread-level tasks and [`docs/ANALYTICS.md`](docs/ANALYTICS.md) for metrics and health snapshots.
+See [`docs/AUTOMATIONS.md`](docs/AUTOMATIONS.md) for event-driven automation rules and their safety boundaries.
 
 ## Testing
 
@@ -401,7 +415,7 @@ See [`docs/TASKS.md`](docs/TASKS.md) for thread-level tasks and [`docs/ANALYTICS
 npm run typecheck && npm run build && npm test
 ```
 
-Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, thread tasks, analytics/health snapshots, event bridge/webhook signing and retries, MCP push subscriptions (including Streamable HTTP), backups/restore and the uptime probe logic. CI runs the same commands on Node 20 and 22.
+Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, thread tasks, analytics/health snapshots, automation rules, event bridge/webhook signing and retries, MCP push subscriptions (including Streamable HTTP), backups/restore and the uptime probe logic. CI runs the same commands on Node 20 and 22.
 
 ## Disclaimer
 

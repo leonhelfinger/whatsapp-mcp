@@ -7,6 +7,7 @@ import { MCP_SERVER_INSTRUCTIONS, type McpToolContext } from './formatters.js';
 import { installToolScopeGuard } from './tool-scopes.js';
 import { registerAccountTools } from './tools/accounts.js';
 import { registerAnalyticsTools } from './tools/analytics.js';
+import { registerAutomationTools } from './tools/automations.js';
 import { registerDraftTools } from './tools/drafts.js';
 import { registerMessagingTools } from './tools/messaging.js';
 import { registerOutboxTools } from './tools/outbox.js';
@@ -65,6 +66,7 @@ export function createWhatsAppMcpServer(options: CreateMcpServerOptions = {}): M
   registerWebhookTools(server, ctx);
   registerTaskTools(server, ctx);
   registerAnalyticsTools(server, ctx);
+  registerAutomationTools(server, ctx);
   registerRecallTools(server, ctx);
   registerWorkflowTools(server, ctx);
 

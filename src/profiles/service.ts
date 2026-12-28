@@ -30,6 +30,10 @@ export const profileEvents = new EventEmitter();
 profileEvents.setMaxListeners(100);
 
 export function emitLiveMessageEvent(msg: ChatMessage): void {
+  const raw = msg.raw_json || '';
+  const hasMedia = /"(imageMessage|videoMessage|audioMessage|documentMessage|stickerMessage)"/.test(
+    raw
+  );
   profileEvents.emit('message', {
     id: msg.id,
     account_id: msg.account_id || 'default',
@@ -39,6 +43,8 @@ export function emitLiveMessageEvent(msg: ChatMessage): void {
     text: msg.text,
     timestamp: msg.timestamp,
     from_me: Boolean(msg.from_me),
+    is_group: msg.chat_jid.endsWith('@g.us'),
+    has_media: hasMedia,
   });
 }
 

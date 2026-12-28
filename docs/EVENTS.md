@@ -16,8 +16,8 @@ one, and no events are pushed to a session until it calls `subscribe_events`.
 
 | Event | Emitted when | `account_id` / `chat_jid` | `data` highlights |
 | :--- | :--- | :--- | :--- |
-| `message.received` | An inbound WhatsApp message is stored | account / chat JID | `message_id`, `sender_jid`, `sender_name`, `text`, `timestamp`, `from_me: false` |
-| `message.sent` | An outbound message is stored (direct, draft or outbox) | account / chat JID | `message_id`, `sender_jid`, `sender_name`, `text`, `timestamp`, `from_me: true` |
+| `message.received` | An inbound WhatsApp message is stored | account / chat JID | `message_id`, `sender_jid`, `sender_name`, `text`, `timestamp`, `from_me: false`, `is_group`, `has_media` |
+| `message.sent` | An outbound message is stored (direct, draft or outbox) | account / chat JID | `message_id`, `sender_jid`, `sender_name`, `text`, `timestamp`, `from_me: true`, `is_group`, `has_media` |
 | `draft.created` | A draft is created via MCP or a confirmation-required direct send | account / recipient JID | `draft_id`, `action: "created"`, `status`, `kind` |
 | `draft.updated` | A pending draft is edited | account / recipient JID | `draft_id`, `action: "updated"`, `status` |
 | `draft.approved` | A draft is approved (CRM or the quiet-hours send path) | account / recipient JID | `draft_id`, `action: "approved"` |
@@ -36,7 +36,7 @@ one, and no events are pushed to a session until it calls `subscribe_events`.
 | `task.deleted` | A task is deleted | account / chat JID | `task_id`, `title`, `status` |
 | `profile.updated` | A contact/group profile was updated or rebuilt | account / profile JID | profile payload (`jid`, `account_id`, `needs_ai_refresh`, ...) |
 | `account.updated` | A WhatsApp account connection state changed | account / `null` | status payload (`accountId`, `connected`, `state`, ...) |
-| `automation.triggered` | Reserved for the automation-rules feature | account / chat JID | rule id, trigger, actions |
+| `automation.triggered` | An automation rule matched a message event | account / chat JID | `rule_id`, `rule_name`, `event_id`, `trigger`, `event_key`, `actions` (`[{type, status, detail?}]`) |
 
 Envelope delivered to both push subscribers and webhooks:
 
@@ -243,8 +243,9 @@ app.post('/hook', express.raw({ type: 'application/json' }), (req, res) => {
 - No REST routes for webhook management yet; admin MCP tools are the interface.
 - No event replay/backfill beyond queued deliveries and manual delivery retry.
 - Push subscriptions are ephemeral (session-bound) and best-effort.
-- Automation rules (`automation.triggered`) are a separate roadmap item; the
-  event type is reserved here.
+- Automation rules are described in [`AUTOMATIONS.md`](AUTOMATIONS.md). They
+  listen only to `message.received`/`message.sent`, so `automation.triggered`
+  cannot re-trigger rules; it is available to webhooks and push subscribers.
 
 ## Verification
 

@@ -760,7 +760,7 @@ function updateNavCounts() {
     outboxCount.hidden = n === 0;
   }
   const mcpPill = $('mcp-pill');
-  if (mcpPill) mcpPill.textContent = 'MCP · ' + (window.__mcpToolCount || 64) + ' tools';
+  if (mcpPill) mcpPill.textContent = 'MCP · ' + (window.__mcpToolCount || 70) + ' tools';
 }
 
 async function setCategory(category) {
@@ -2201,7 +2201,7 @@ function agentsCodeBlock(status) {
 function renderAgentsView() {
   const root = $('view-root');
   if (!root) return;
-  const status = mcpStatus || { tool_count: 64, client_count: 3, endpoint: window.location.origin + '/mcp' };
+  const status = mcpStatus || { tool_count: 70, client_count: 3, endpoint: window.location.origin + '/mcp' };
   const endpoint = status.endpoint || (window.location.origin + '/mcp');
   root.innerHTML = '<div class="mcp-app">' + buildViewRail('agents') +
     '<main class="mcp-main"><header class="topbar"><div class="topbar-l"><h1>MCP &amp; AI Agents</h1>' +

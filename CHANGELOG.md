@@ -31,6 +31,9 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 - Analytics: `get_analytics` MCP tool and `GET /api/analytics` with message totals/daily UTC series, first-response stats (average/median/p90, response rate), chat health (awaiting reply, active 7d, stale 7/30 days, unread), busiest chats, profile AI-refresh queue, outbox/draft/reminder counts, health snapshot history and human-readable insights; `docs/ANALYTICS.md`.
 - Health snapshots: `health_snapshots` table recorded by the background worker every `HEALTH_SNAPSHOT_INTERVAL_MS` (default 5 min, kept 90 days) capturing account connectivity, outbox/reminder/draft counts; exposed in analytics.
 - Authorized `/health` now also reports `tasks: { open, overdue }`.
+- Automation rules (admin only): `automation_rules` + `automation_runs` tables, MCP tools `create_automation_rule`, `list_automation_rules`, `update_automation_rule`, `delete_automation_rule`, `test_automation_rule` (dry run) and `list_automation_runs`.
+- Rule engine (`src/automations.ts`): live `message_received`/`message_sent` triggers, account scope, AND conditions (`text_contains`, `text_matches`, `chat_jid`/`chat_contains`, `sender_jid`/`sender_contains`, `is_group`, `has_media`), 1–10 actions (`set_workflow_task`, `pin_chat`, `mute_chat`, `snooze_chat`, `add_profile_tag`, `create_reminder`), `{text}`/`{sender_name}`/`{sender_jid}`/`{chat_jid}`/`{account_id}`/`{message_id}` placeholders, per-message dedupe, per-action applied/skipped/failed results and `automation.triggered` events. Rules never send WhatsApp messages.
+- Message events now include `is_group` and `has_media` for conditions and integrations; `docs/AUTOMATIONS.md` documents triggers, conditions, actions, templates, dedupe, safety boundaries and limitations.
 
 ### Fixed
 
@@ -40,7 +43,7 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 
 ### Changed
 
-- MCP tool count is now 64 (35 + 6 draft + 4 outbox/scheduling + 4 reminder + 3 push-subscription + 6 webhook + 5 task + 1 analytics tools); server instructions explain confirmation mode, drafts, scoped-key permission errors, push subscriptions, webhooks, tasks and analytics.
+- MCP tool count is now 70 (35 + 6 draft + 4 outbox/scheduling + 4 reminder + 3 push-subscription + 6 webhook + 5 task + 1 analytics + 6 automation tools); server instructions explain confirmation mode, drafts, scoped-key permission errors, push subscriptions, webhooks, tasks, analytics and automation rules.
 - `outbound_audit` gained an `auth_label` column (auto-migrated) and `drafted` audit status.
 
 ## [2.0.0] - 2026-12-28

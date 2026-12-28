@@ -10,6 +10,7 @@ import { startServer } from './server.js';
 import { startHealthAlertMonitor, stopHealthAlertMonitor } from './health-alerts.js';
 import { startOutboxWorker, stopOutboxWorker } from './outbox-worker.js';
 import { initEventBridge } from './events.js';
+import { initAutomationEngine } from './automations.js';
 import { initPushSubscriptions } from './push-subscriptions.js';
 import { startWebhookDispatcher, stopWebhookDispatcher } from './webhooks.js';
 import { initAllWhatsAppAccounts, shutdownAllWhatsAppAccounts } from './whatsapp/index.js';
@@ -44,6 +45,7 @@ async function main() {
   startHealthAlertMonitor();
   startOutboxWorker();
   initEventBridge();
+  initAutomationEngine();
   initPushSubscriptions();
   startWebhookDispatcher();
 

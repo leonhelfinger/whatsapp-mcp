@@ -288,6 +288,36 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
     CREATE INDEX IF NOT EXISTS idx_health_snapshots_created
       ON health_snapshots(created_at DESC);
 
+    CREATE TABLE IF NOT EXISTS automation_rules (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      account_id TEXT,
+      trigger_type TEXT NOT NULL DEFAULT 'message_received',
+      conditions TEXT NOT NULL DEFAULT '{}',
+      actions TEXT NOT NULL DEFAULT '[]',
+      created_by TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      last_triggered_at INTEGER,
+      trigger_count INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS automation_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      rule_id TEXT NOT NULL,
+      event_key TEXT NOT NULL,
+      account_id TEXT,
+      chat_jid TEXT,
+      matched_at INTEGER NOT NULL,
+      actions_applied TEXT NOT NULL DEFAULT '[]',
+      UNIQUE(rule_id, event_key)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_automation_runs_rule
+      ON automation_runs(rule_id, matched_at DESC);
+
     CREATE TABLE IF NOT EXISTS chats (
       jid TEXT PRIMARY KEY,
       name TEXT,

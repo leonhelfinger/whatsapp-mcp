@@ -336,6 +336,10 @@ MANDATORY WORKFLOW RULES:
 
 8. THREAD TASKS AND ANALYTICS:
    - \`create_task\` attaches a task to a chat (multiple tasks per chat, optional due date/assignee); use \`list_tasks\` (default active/open, overdue first), \`update_task\`, \`complete_task\` and \`delete_task\`. \`get_inbox\` includes \`open_tasks\`, \`open_tasks_count\` and \`overdue_tasks_count\`.
-   - \`get_analytics\` summarizes message volume by day, first-response times, awaiting/stale chats, busiest chats, profile AI-refresh queue, outbox/draft/reminder counts and health-snapshot history for a period.`;
+   - \`get_analytics\` summarizes message volume by day, first-response times, awaiting/stale chats, busiest chats, profile AI-refresh queue, outbox/draft/reminder counts and health-snapshot history for a period.
+
+9. AUTOMATION RULES:
+   - Admin keys can create event-driven rules with \`create_automation_rule\`: triggers \`message_received\` or \`message_sent\`; AND conditions \`text_contains\`, \`text_matches\`, \`chat_jid\`/\`chat_contains\`, \`sender_jid\`/\`sender_contains\`, \`is_group\`, \`has_media\`; actions \`set_workflow_task\`, \`pin_chat\`, \`mute_chat\`, \`snooze_chat\`, \`add_profile_tag\`, \`create_reminder\`.
+   - Rules never send WhatsApp messages and never run automatically on historical messages. Use \`test_automation_rule\` to dry-run, \`list_automation_runs\` to audit, and \`update_automation_rule\` to disable instead of deleting.`;
 
 export type ToolRegistrar = (server: McpServer, ctx: McpToolContext) => void;

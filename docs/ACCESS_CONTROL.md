@@ -40,7 +40,7 @@ Scopes are hierarchical, so a higher scope includes the lower ones:
 | `read` | — | Research/recall agents and dashboards: reading chats, profiles, media, inbox, analytics, tasks, drafts, outbox, reminders and audit logs; subscribing to MCP push events |
 | `draft` | `read` | Agents that update profiles/notes/workflow, create or edit outbound drafts, manage reminders and thread tasks, but never send |
 | `send` | `read`, `draft` | The normal personal assistant: draft, confirm and send WhatsApp messages, media and reactions, schedule/retry outbox items, manage opt-outs |
-| `admin` | `read`, `draft`, `send` | Operators: history sync, CRM mutations, QR pairing, webhook management, future key/rule management |
+| `admin` | `read`, `draft`, `send` | Operators: history sync, CRM mutations, QR pairing, webhook management, automation rules, future key management |
 
 A key created with `assistant:read,draft,send` therefore also has `read` and
 `draft`. `admin` implies all four scopes.
@@ -65,6 +65,7 @@ API key "reader" has scopes: read. Ask the operator for a key with the "send" sc
 | Send text/media/reactions, send or confirm outbound drafts, schedule messages, retry/cancel outbox items, set/clear outbound opt-outs | `send` |
 | `sync_whatsapp_data`, `sync_chat_history`, `sync_all_chats_history` | `admin` |
 | Webhook management (`create_webhook`, `list_webhooks`, `update_webhook`, `delete_webhook`, `list_webhook_deliveries`, `retry_webhook_delivery`) | `admin` |
+| Automation rules (`create_automation_rule`, `list_automation_rules`, `update_automation_rule`, `delete_automation_rule`, `test_automation_rule`, `list_automation_runs`) | `admin` |
 | Any new/unclassified tool | `admin` (safe default) |
 
 REST routes follow the same model:
