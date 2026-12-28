@@ -100,6 +100,8 @@ export function initEventBridge(): void {
         text: payload.text ?? null,
         timestamp: payload.timestamp ?? null,
         from_me: fromMe,
+        is_group: Boolean(payload.is_group),
+        has_media: Boolean(payload.has_media),
       },
     });
   });

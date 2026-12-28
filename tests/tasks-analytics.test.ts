@@ -410,7 +410,7 @@ describe('tasks and analytics over MCP and HTTP', () => {
 
   it('creates, lists, updates, completes and deletes tasks over MCP and shows them in get_inbox', async () => {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 64);
+    assert.equal(tools.length, 70);
 
     const created = await client.callTool({
       name: 'create_task',

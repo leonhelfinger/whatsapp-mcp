@@ -241,7 +241,7 @@ describe('scoped API keys and draft approvals over HTTP', () => {
   it('denies read-only keys the draft and send scopes before touching WhatsApp', async () => {
     const reader = await connectMcp(READ_TOKEN);
     const { tools } = await reader.listTools();
-    assert.equal(tools.length, 64);
+    assert.equal(tools.length, 70);
     assert.equal(tools.some((tool) => tool.name === 'create_outbound_draft'), true);
 
     const readResult = await reader.callTool({ name: 'list_whatsapp_accounts', arguments: {} });
@@ -267,6 +267,13 @@ describe('scoped API keys and draft approvals over HTTP', () => {
     });
     assert.equal(webhookResult.isError, true);
     assert.match(textOf(webhookResult), /requires the "admin" scope/);
+
+    const automationResult = await reader.callTool({
+      name: 'create_automation_rule',
+      arguments: { name: 'Read key rule', actions: [{ type: 'pin_chat' }] },
+    });
+    assert.equal(automationResult.isError, true);
+    assert.match(textOf(automationResult), /requires the "admin" scope/);
   });
 
   it('lets a draft key create drafts but not send them', async () => {
