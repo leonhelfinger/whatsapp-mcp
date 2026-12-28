@@ -1,5 +1,6 @@
 import express from 'express';
-import { getApiKey, getCrmSessionTtlMs } from '../config.js';
+import { rateLimit } from 'express-rate-limit';
+import { getApiKey, getCrmSessionTtlMs, getRateLimitRpm, isDemoMode } from '../config.js';
 import {
   getCrmSessionSecret,
   isCrmAuthRequired,
@@ -48,8 +49,25 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
       windowMs: LOGIN_LOCKOUT_WINDOW_MS,
     });
 
-  app.get('/api/auth/session', (req, res) => {
+  app.get(
+    '/api/auth/session',
+    rateLimit({
+      windowMs: 60_000,
+      limit: () => {
+        const rpm = getRateLimitRpm();
+        return rpm > 0 ? rpm : 100_000;
+      },
+      standardHeaders: 'draft-7',
+      legacyHeaders: false,
+      validate: false,
+      message: { error: 'Too Many Requests' },
+    }),
+    (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    if (isDemoMode() && !isCrmAuthRequired()) {
+      res.json({ auth_required: false, authenticated: true, demo_mode: true });
+      return;
+    }
     if (isCrmSetupRequired()) {
       res.json({ auth_required: false, authenticated: false, setup_required: true });
       return;
@@ -57,8 +75,10 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
     res.json({
       auth_required: true,
       authenticated: isCrmRequestAuthenticated(req, getApiKey()),
+      ...(isDemoMode() ? { demo_mode: true } : {}),
     });
-  });
+    }
+  );
 
   app.post(
     '/api/auth/setup',
@@ -66,6 +86,13 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
     express.urlencoded({ extended: false, limit: '16kb' }),
     (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
+      if (isDemoMode()) {
+        res.status(403).json({
+          error:
+            'Demo mode is read-only. Set CRM_PASSWORD in the environment to enable browser login for a private demo.',
+        });
+        return;
+      }
       if (isCrmAuthRequired()) {
         res.status(409).json({ error: 'A workspace password is already configured. Sign in instead.' });
         return;

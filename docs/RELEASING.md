@@ -18,9 +18,10 @@ npm releases.
    git push origin v2.0.1
    ```
 
-4. The `Release` workflow runs the Node 20/22 test matrix, verifies that the
-   tag matches `package.json`, builds `linux/amd64` + `linux/arm64` images,
-   pushes them to GHCR and creates the GitHub Release with generated notes.
+4. The `Release` workflow runs the CI workflow (Node 20/22 test matrix,
+   coverage report, Docker Compose smoke test), verifies that the tag matches
+   `package.json`, builds `linux/amd64` + `linux/arm64` images, pushes them to
+   GHCR and creates the GitHub Release with generated notes.
 5. Check the workflow run and the resulting release page.
 
 ## Container tags

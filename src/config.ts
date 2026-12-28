@@ -159,7 +159,20 @@ export function getInboundSilenceAlertHours(): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 24;
 }
 
+/** Read-only showcase mode: no WhatsApp sockets, no outbound writes, MCP read scope only. */
+export function isDemoMode(): boolean {
+  const val = (process.env.DEMO_MODE || '').trim().toLowerCase();
+  return val === 'true' || val === '1' || val === 'on' || val === 'yes' || val === 'demo';
+}
+
+/** Re-seed the demo workspace from scratch (only meaningful with DEMO_MODE=true). */
+export function isDemoSeedForced(): boolean {
+  const val = (process.env.DEMO_SEED_FORCE || '').trim().toLowerCase();
+  return val === 'true' || val === '1' || val === 'on' || val === 'yes';
+}
+
 export function isWhatsAppInitSkipped(): boolean {
+  if (isDemoMode()) return true;
   const val = (process.env.SKIP_WHATSAPP_INIT || '').trim().toLowerCase();
   return val === 'true' || val === '1';
 }

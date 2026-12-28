@@ -3325,6 +3325,40 @@ function bindGlobalEvents() {
 
 /* --------------------------------- boot ---------------------------------- */
 
+/* ------------------------------- demo mode ------------------------------- */
+
+if (window.__DEMO_MODE__) {
+  const realApiFetch = apiFetch;
+  apiFetch = async function (url, options = {}) {
+    const method = String((options && options.method) || 'GET').toUpperCase();
+    const isAuth = String(url).startsWith('/api/auth/');
+    if (method !== 'GET' && method !== 'HEAD' && !isAuth) {
+      showToast('Demo mode is read-only');
+      return new Response(JSON.stringify({ error: 'Demo mode is read-only.' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return realApiFetch(url, options);
+  };
+  const addDemoBanner = () => {
+    if (document.getElementById('demo-banner')) return;
+    const banner = document.createElement('div');
+    banner.id = 'demo-banner';
+    banner.textContent = 'Demo mode — read-only showcase with seeded data';
+    banner.style.cssText =
+      'position:fixed;top:0;left:0;right:0;z-index:9999;padding:5px 12px;text-align:center;' +
+      'font-size:11.5px;font-weight:600;background:#f59e0b;color:#1f1300;letter-spacing:0.01em;pointer-events:none;';
+    document.body.appendChild(banner);
+    document.body.style.paddingTop = '26px';
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', addDemoBanner);
+  } else {
+    addDemoBanner();
+  }
+}
+
 applyTheme(document.documentElement.dataset.theme || 'light', false);
 bindGlobalEvents();
 void initAuth();

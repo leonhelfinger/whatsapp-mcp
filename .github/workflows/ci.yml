@@ -34,3 +34,90 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+  coverage:
+    name: Test coverage (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests with coverage
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:coverage 2>&1 | tee coverage.txt
+
+      - name: Write coverage summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f coverage.txt ]; then
+            {
+              echo '### Test coverage (Node 22)'
+              echo '```'
+              sed -n '/# start of coverage report/,/# end of coverage report/p' coverage.txt | tail -n 12
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage.txt
+          retention-days: 14
+
+  docker:
+    name: Docker Compose smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate compose configuration
+        run: docker compose config --quiet
+
+      - name: Prepare writable data directory for the container user
+        run: mkdir -p data && sudo chown -R 1000:1000 data
+
+      - name: Build and start the Compose stack without WhatsApp sockets
+        env:
+          SKIP_WHATSAPP_INIT: 'true'
+        run: docker compose up -d --build
+
+      - name: Wait for the container to become healthy
+        shell: bash
+        run: |
+          for attempt in $(seq 1 45); do
+            if curl -fsS --max-time 3 http://127.0.0.1:8080/health > /tmp/health.json; then
+              echo "Healthy after ${attempt} attempt(s)"
+              cat /tmp/health.json
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Health check did not pass within 90s'
+          docker compose logs --no-color || true
+          exit 1
+
+      - name: Run the smoke test from inside the built image
+        run: docker compose exec -T whatsapp-mcp node scripts/smoke.mjs --base-url http://127.0.0.1:8080
+
+      - name: Show container logs on failure
+        if: failure()
+        run: docker compose logs --no-color || true
+
+      - name: Stop the Compose stack
+        if: always()
+        run: docker compose down -v || true

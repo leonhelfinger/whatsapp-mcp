@@ -29,6 +29,9 @@
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
     "test": "node --import tsx --test tests/*.test.ts",
+    "test:coverage": "node --import tsx --experimental-test-coverage --test tests/*.test.ts",
+    "install:wizard": "node scripts/install.mjs",
+    "demo": "npm run build && node scripts/demo.mjs",
     "smoke": "node scripts/smoke.mjs",
     "db:backup": "node scripts/backup-db.mjs",
     "db:restore": "node scripts/restore-db.mjs"
@@ -39,6 +42,7 @@
     "better-sqlite3": "^11.8.1",
     "cors": "^2.8.5",
     "express": "^4.21.2",
+    "express-rate-limit": "^8.7.6",
     "link-preview-js": "^4.0.4",
     "pino": "^9.6.0",
     "qrcode-terminal": "^0.12.0",
