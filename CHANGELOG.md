@@ -17,6 +17,12 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 - CRM **Outbound approvals** view with pending badge, inline editing, approve-and-send, reject and live SSE updates, backed by `/api/outbound/drafts` routes (read keys can list; admin/browser sessions can mutate).
 - Human edits to drafts are stored as `draft_edits` when the edited version is sent and exposed as `recent_human_edits` in `get_writing_brief` as few-shot style signals.
 - `docs/ACCESS_CONTROL.md` and `docs/DRAFTS.md`.
+- Quiet hours (`QUIET_HOURS_START`, `QUIET_HOURS_END`, `QUIET_HOURS_TZ`, overnight windows supported): immediate text/media sends, draft sends, scheduled messages and retries are deferred to the next allowed time instead of sending; reactions return `quiet_hours`; admin keys can explicitly bypass with `force_now: true`.
+- Durable SQLite outbox with a background delivery worker: scheduled sends (`schedule_message`), quiet-hours deferrals, automatic capture and exponential-backoff retries of transient direct-send failures, permanent-failure handling (opt-outs, invalid media, max attempts), draft linkage, startup recovery of stuck items, audit entries (`outbox_delivery`) and profile refresh on delivery.
+- Outbox MCP tools: `schedule_message`, `list_outbox`, `retry_outbox_item`, `cancel_outbox_item`; `list_outbox` reports quiet-hours status and per-status counts.
+- Reminders: `create_reminder` (`time` or `no_reply` conditions), `list_reminders`, `complete_reminder`, `cancel_reminder`; no-reply reminders are satisfied by the first inbound message after creation and due reminders surface in `get_inbox` (`due_reminders_count`, `due_reminders`).
+- Operator API routes `/api/outbox` (list, retry, cancel) and `/api/reminders` (list, complete, cancel); authorized `/health` now includes outbox counts, due reminder count and quiet-hours status.
+- `docs/SCHEDULING.md` covering quiet hours, the outbox worker/retry rules, scheduled sends, reminders and their limits.
 
 ### Fixed
 
@@ -26,7 +32,7 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 
 ### Changed
 
-- MCP tool count is now 41 (35 + 6 draft tools); server instructions explain confirmation mode, drafts and scoped-key permission errors.
+- MCP tool count is now 49 (35 + 6 draft tools + 4 outbox/scheduling + 4 reminder tools); server instructions explain confirmation mode, drafts and scoped-key permission errors.
 - `outbound_audit` gained an `auth_label` column (auto-migrated) and `drafted` audit status.
 
 ## [2.0.0] - 2026-12-28

@@ -169,6 +169,16 @@ export function registerOutboundDraftRoutes(app: express.Express): void {
           res.json({ status: 'sent', draft: summarizeOutboundDraft(outcome.draft), result: outcome.result });
           return;
         }
+        if (outcome.kind === 'queued') {
+          res.json({
+            status: 'queued',
+            draft: summarizeOutboundDraft(outcome.draft),
+            outbox_id: outcome.outbox.id,
+            scheduled_for: new Date(outcome.outbox.next_attempt_at).toISOString(),
+            quiet_hours: outcome.quietHours,
+          });
+          return;
+        }
         res.json({ status: 'confirmation_required', draft: outcome.preview });
       } catch (err) {
         logger.warn({ err, draftId: req.params.id }, '[outbound] CRM approve/send failed');
@@ -204,6 +214,16 @@ export function registerOutboundDraftRoutes(app: express.Express): void {
       });
       if (outcome.kind === 'sent') {
         res.json({ status: 'sent', draft: summarizeOutboundDraft(outcome.draft), result: outcome.result });
+        return;
+      }
+      if (outcome.kind === 'queued') {
+        res.json({
+          status: 'queued',
+          draft: summarizeOutboundDraft(outcome.draft),
+          outbox_id: outcome.outbox.id,
+          scheduled_for: new Date(outcome.outbox.next_attempt_at).toISOString(),
+          quiet_hours: outcome.quietHours,
+        });
         return;
       }
       res.json({ status: 'confirmation_required', draft: outcome.preview });

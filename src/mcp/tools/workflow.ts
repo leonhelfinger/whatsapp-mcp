@@ -9,6 +9,7 @@ import {
   type ChatWorkflow,
   type WorkflowStatus,
 } from '../../workflow.js';
+import { countDueReminders, listReminders, summarizeReminder } from '../../reminders.js';
 
 function serializeWorkflow(workflow: ChatWorkflow) {
   return {
@@ -40,8 +41,16 @@ export function registerWorkflowTools(server: McpServer, ctx: McpToolContext): v
           includeSnoozed: include_snoozed,
           includeDone: include_done,
         });
+        const reminderAccount = acctId === 'all' ? undefined : acctId;
+        const dueReminders = listReminders({
+          accountId: reminderAccount,
+          status: 'due',
+          limit: 20,
+        });
         return jsonToolResult({
           count: items.length,
+          due_reminders_count: countDueReminders(reminderAccount),
+          due_reminders: dueReminders.map(summarizeReminder),
           inbox: items.map((item) => ({
             ...item,
             last_active_time: safeIsoDate(item.last_active_time),

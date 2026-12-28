@@ -2,6 +2,7 @@ import { logger } from './logger.js';
 import { markProfileRefreshedAfterReply } from './profiles/index.js';
 import { recordOutboundAudit } from './outbound-controls.js';
 import {
+  approveOutboundDraft,
   getOutboundDraft,
   markOutboundDraftFailed,
   markOutboundDraftSent,
@@ -9,6 +10,8 @@ import {
   updateOutboundDraft,
   type OutboundDraft,
 } from './outbound-drafts.js';
+import { enqueueOutbox, type OutboxItem } from './outbound-outbox.js';
+import { getQuietHoursStatus, serializeQuietHoursStatus } from './quiet-hours.js';
 import { sendWhatsAppMedia, sendWhatsAppMessage } from './whatsapp/index.js';
 
 export interface SendOutboundDraftOptions {
@@ -26,6 +29,8 @@ export interface SendOutboundDraftOptions {
   /** Test seam: override the WhatsApp send functions. */
   sendText?: typeof sendWhatsAppMessage;
   sendMedia?: typeof sendWhatsAppMedia;
+  /** Admin override: send immediately even during quiet hours. */
+  forceNow?: boolean;
 }
 
 export type SendOutboundDraftOutcome =
@@ -33,6 +38,12 @@ export type SendOutboundDraftOutcome =
       kind: 'confirmation_required';
       draft: OutboundDraft;
       preview: ReturnType<typeof summarizeOutboundDraft>;
+    }
+  | {
+      kind: 'queued';
+      draft: OutboundDraft;
+      outbox: OutboxItem;
+      quietHours: ReturnType<typeof serializeQuietHoursStatus>;
     }
   | { kind: 'sent'; draft: OutboundDraft; result: Record<string, unknown> };
 
@@ -84,6 +95,43 @@ export async function sendOutboundDraft(
       throw new Error('A text draft needs non-empty text.');
     }
     draft = updateOutboundDraft(draft.id, { body: override });
+  }
+
+  const now = Date.now();
+  const quiet = getQuietHoursStatus(now);
+  if (quiet.active && options.forceNow !== true) {
+    draft = approveOutboundDraft(draft.id, options.actor, now);
+    const outbox = enqueueOutbox({
+      accountId: draft.account_id,
+      kind: draft.kind,
+      recipient: draft.recipient_jid || draft.recipient,
+      recipientJid: draft.recipient_jid,
+      body: draft.body ?? '',
+      mediaType: draft.media_type,
+      source: draft.source,
+      fileName: draft.file_name,
+      mimetype: draft.mimetype,
+      ptt: draft.ptt,
+      replyToMessageId: draft.reply_to_message_id,
+      draftId: draft.id,
+      reason: 'quiet_hours',
+      createdBy: options.actor,
+      now,
+    });
+    recordOutboundAudit({
+      accountId: draft.account_id,
+      tool,
+      status: 'queued',
+      recipientJid: draft.recipient_jid,
+      detail: `draft ${draft.id} approved; queued for quiet hours; outbox ${outbox.id}`,
+      authLabel: options.actor,
+    });
+    return {
+      kind: 'queued',
+      draft,
+      outbox,
+      quietHours: serializeQuietHoursStatus(quiet),
+    };
   }
 
   try {

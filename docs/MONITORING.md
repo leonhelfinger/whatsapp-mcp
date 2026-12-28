@@ -70,3 +70,7 @@ every 15 minutes it checks the public `/health` endpoint three times, opens or
 updates an uptime GitHub issue on failure and comments/closes it after
 recovery. Set the repository variable `HEALTH_URL` to use another endpoint.
 See `docs/BACKUPS.md` for the backup, restore and smoke-check commands.
+
+Authorized `/health` responses also include `outbox` counts (pending, sending,
+sent, failed, cancelled), the current number of due `reminders`, and the
+current `quiet_hours` window status (see `docs/SCHEDULING.md`).

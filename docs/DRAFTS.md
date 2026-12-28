@@ -159,6 +159,10 @@ Drafts also track `created_by`, `approved_by`, `approved_at` and
   Keep `STORAGE_DIR` private.
 - Approval does not bypass opt-outs or WhatsApp connection checks; the send
   path enforces them.
+- If quiet hours are active, approving/sending a draft does not send
+  immediately: the draft is approved, queued in the outbox and delivered after
+  quiet hours (see [`SCHEDULING.md`](SCHEDULING.md)). Admin keys can pass
+  `force_now: true` to `send_outbound_draft` to bypass quiet hours.
 
 ## Verification
 
