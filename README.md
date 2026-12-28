@@ -286,6 +286,7 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 - **An account shows `open` but `send_whatsapp_message` returns `bad-request`.** The WebSocket is connected but Baileys 6.7.24 cannot fetch a Signal session for a new recipient on LID-enabled accounts. Upgrade to `@whiskeysockets/baileys` `^7.3.0` (the current dependency), restart, and retry — no re-pairing or recipient reformatting is needed.
 - **An account is stuck `connecting` after the upgrade with `AuthFileCorruptError`.** The server moves its corrupt auth directory to `auth_info.corrupt-<timestamp>` and starts fresh QR pairing.
 - **The phone stops showing WhatsApp notifications while the MCP bridge is connected.** Baileys defaults `markOnlineOnConnect` to `true`, which announces the linked device as available and makes WhatsApp suppress phone push notifications. Every account socket now sets it to `false` so MCP/CRM still receive messages while phone notifications keep working.
+- **The “Needs AI refresh” badge is visible and clicking it does nothing.** It is a status, not a button. Your MCP/AI client needs to call `update_contact_profile` for that contact; the server deliberately has no built-in model. See [`docs/AI_REFRESH.md`](docs/AI_REFRESH.md) for the flag lifecycle and the stale-timer fix.
 
 See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) for the exact log signatures, self-send verification, backup commands and manual recovery steps.
 

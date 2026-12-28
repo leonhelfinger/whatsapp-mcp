@@ -49,6 +49,7 @@ export function emitAccountUpdatedEvent(status: WhatsAppStatus): void {
 const DEBOUNCE_MS = 5 * 60 * 1000;
 const pendingTimers = new Map<string, NodeJS.Timeout>();
 const pendingMessageCounts = new Map<string, number>();
+const pendingNewestMessageTimestamps = new Map<string, number>();
 
 function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
@@ -922,6 +923,10 @@ export function notifyNewMessageForProfiling(msg: ChatMessage): void {
     const key = `${accountId}:${jid}`;
     const nextCount = (pendingMessageCounts.get(key) || 0) + 1;
     pendingMessageCounts.set(key, nextCount);
+    const messageTimestamp = Number(msg.timestamp) || 0;
+    if (messageTimestamp > (pendingNewestMessageTimestamps.get(key) || 0)) {
+      pendingNewestMessageTimestamps.set(key, messageTimestamp);
+    }
 
     if (trivial && nextCount < 3) {
       continue;
@@ -936,8 +941,20 @@ export function notifyNewMessageForProfiling(msg: ChatMessage): void {
       pendingTimers.delete(key);
       const count = pendingMessageCounts.get(key) || 1;
       pendingMessageCounts.delete(key);
+      const newestMessageTimestamp = pendingNewestMessageTimestamps.get(key) || 0;
+      pendingNewestMessageTimestamps.delete(key);
       try {
         const existing = getProfileByJid(jid, accountId);
+        if (
+          existing?.last_ai_updated_at &&
+          newestMessageTimestamp > 0 &&
+          existing.last_ai_updated_at >= newestMessageTimestamp
+        ) {
+          logger.info(
+            `[profiles:${accountId}] Skipping auto-refresh for ${jid}: AI already updated after the pending message`
+          );
+          return;
+        }
         rebuildContactProfile(jid, { markNeedsAiRefresh: true, accountId });
         upsertProfileSmartMerge({
           account_id: accountId,

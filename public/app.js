@@ -719,7 +719,9 @@ function renderList() {
     if (showAcctBadge) badges.push('<span class="badge acct">' + escapeHtml(getAccountLabel(accountId)) + '</span>');
     if (profile.is_group) badges.push('<span class="badge group">Group</span>');
     for (const label of labels) badges.push('<span class="badge">' + escapeHtml(label) + '</span>');
-    if (profile.needs_ai_refresh) badges.push('<span class="badge refresh">AI Refresh</span>');
+    if (profile.needs_ai_refresh) {
+      badges.push('<span class="badge refresh" title="New messages are waiting for an external AI client to call update_contact_profile">Needs AI refresh</span>');
+    }
     return '<article class="contact' + (isSelected ? ' is-active' : '') + '" role="listitem" tabindex="0" ' +
       'data-jid="' + escapeHtml(profile.jid) + '" data-account="' + escapeHtml(accountId) + '" ' +
       'aria-current="' + (isSelected ? 'true' : 'false') + '">' +
