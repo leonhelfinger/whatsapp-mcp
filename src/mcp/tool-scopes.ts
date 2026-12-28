@@ -74,6 +74,19 @@ export const TOOL_SCOPES: Record<string, ApiScope> = {
   list_reminders: 'read',
   complete_reminder: 'draft',
   cancel_reminder: 'draft',
+
+  // Push subscriptions (in-memory, per MCP session)
+  subscribe_events: 'read',
+  unsubscribe_events: 'read',
+  get_event_subscription: 'read',
+
+  // Webhook management (admin only)
+  create_webhook: 'admin',
+  list_webhooks: 'admin',
+  update_webhook: 'admin',
+  delete_webhook: 'admin',
+  list_webhook_deliveries: 'admin',
+  retry_webhook_delivery: 'admin',
 };
 
 export function requiredScopeForTool(toolName: string): ApiScope {

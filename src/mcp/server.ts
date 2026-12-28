@@ -11,8 +11,10 @@ import { registerMessagingTools } from './tools/messaging.js';
 import { registerOutboxTools } from './tools/outbox.js';
 import { registerOutboundTools } from './tools/outbound.js';
 import { registerProfileTools } from './tools/profiles.js';
+import { registerPushTools } from './tools/push.js';
 import { registerRecallTools } from './tools/recall.js';
 import { registerReminderTools } from './tools/reminders.js';
+import { registerWebhookTools } from './tools/webhooks.js';
 import { registerWorkflowTools } from './tools/workflow.js';
 
 export interface CreateMcpServerOptions {
@@ -44,6 +46,7 @@ export function createWhatsAppMcpServer(options: CreateMcpServerOptions = {}): M
     },
     {
       instructions: MCP_SERVER_INSTRUCTIONS,
+      capabilities: { logging: {} },
     }
   );
 
@@ -56,6 +59,8 @@ export function createWhatsAppMcpServer(options: CreateMcpServerOptions = {}): M
   registerDraftTools(server, ctx);
   registerOutboxTools(server, ctx);
   registerReminderTools(server, ctx);
+  registerPushTools(server, ctx);
+  registerWebhookTools(server, ctx);
   registerRecallTools(server, ctx);
   registerWorkflowTools(server, ctx);
 

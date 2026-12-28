@@ -1,4 +1,5 @@
 import { logger } from './logger.js';
+import { emitAppEvent } from './events.js';
 import { recordOutboundAudit } from './outbound-controls.js';
 import { markOutboundDraftFailed, markOutboundDraftSent } from './outbound-drafts.js';
 import {
@@ -138,6 +139,17 @@ export async function processOutboxOnce(
           message_id: sent.messageId,
           account_id: sent.accountId,
         });
+        emitAppEvent('outbox.sent', {
+          account_id: sent.accountId,
+          chat_jid: sent.recipient,
+          data: {
+            outbox_id: item.id,
+            message_id: sent.messageId,
+            reason: item.reason,
+            draft_id: item.draft_id,
+            kind: item.kind,
+          },
+        });
         result.sent += 1;
         continue;
       }
@@ -193,6 +205,17 @@ export async function processOutboxOnce(
         message_id: sent.messageId,
         account_id: sent.accountId,
       });
+      emitAppEvent('outbox.sent', {
+        account_id: sent.accountId,
+        chat_jid: sent.recipient,
+        data: {
+          outbox_id: item.id,
+          message_id: sent.messageId,
+          reason: item.reason,
+          draft_id: item.draft_id,
+          kind: item.kind,
+        },
+      });
       result.sent += 1;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -221,6 +244,18 @@ export async function processOutboxOnce(
           attempts,
           error: message,
           permanent,
+        });
+        emitAppEvent('outbox.failed', {
+          account_id: item.account_id,
+          chat_jid: item.recipient_jid,
+          data: {
+            outbox_id: item.id,
+            attempts,
+            error: message,
+            permanent,
+            reason: item.reason,
+            draft_id: item.draft_id,
+          },
         });
         result.failed += 1;
         continue;

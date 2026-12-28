@@ -107,12 +107,24 @@ function toDraft(row: OutboundDraftRow): OutboundDraft {
   };
 }
 
-function notifyDraftUpdated(draft: OutboundDraft): void {
+export type DraftEventAction =
+  | 'created'
+  | 'updated'
+  | 'approved'
+  | 'rejected'
+  | 'cancelled'
+  | 'sent'
+  | 'failed';
+
+function notifyDraftUpdated(draft: OutboundDraft, action: DraftEventAction): void {
   try {
     profileEvents.emit('draft_updated', {
       draft_id: draft.id,
+      action,
       status: draft.status,
       account_id: draft.account_id,
+      recipient_jid: draft.recipient_jid,
+      kind: draft.kind,
       updated_at: draft.updated_at,
     });
   } catch {
@@ -200,7 +212,7 @@ export function createOutboundDraft(input: CreateOutboundDraftInput): OutboundDr
     .run(row);
 
   const draft = getOutboundDraft(id, now)!;
-  notifyDraftUpdated(draft);
+  notifyDraftUpdated(draft, 'created');
   return draft;
 }
 
@@ -310,7 +322,7 @@ export function updateOutboundDraft(
     );
 
   const draft = getOutboundDraft(id, now)!;
-  notifyDraftUpdated(draft);
+  notifyDraftUpdated(draft, 'updated');
   return draft;
 }
 
@@ -332,7 +344,7 @@ export function approveOutboundDraft(
     )
     .run(approvedBy, now, now, id);
   const draft = getOutboundDraft(id, now)!;
-  notifyDraftUpdated(draft);
+  notifyDraftUpdated(draft, 'approved');
   return draft;
 }
 
@@ -355,7 +367,7 @@ export function rejectOutboundDraft(
     )
     .run(rejectedBy, now, reason, id);
   const draft = getOutboundDraft(id, now)!;
-  notifyDraftUpdated(draft);
+  notifyDraftUpdated(draft, 'rejected');
   return draft;
 }
 
@@ -372,7 +384,7 @@ export function cancelOutboundDraft(id: string, now: number = Date.now()): Outbo
     )
     .run(now, id);
   const draft = getOutboundDraft(id, now)!;
-  notifyDraftUpdated(draft);
+  notifyDraftUpdated(draft, 'cancelled');
   return draft;
 }
 
@@ -425,7 +437,7 @@ export function markOutboundDraftSent(id: string, input: MarkDraftSentInput): Ou
   })();
 
   const draft = getOutboundDraft(id, now)!;
-  notifyDraftUpdated(draft);
+  notifyDraftUpdated(draft, 'sent');
   return draft;
 }
 
@@ -444,7 +456,7 @@ export function markOutboundDraftFailed(
     )
     .run(error.slice(0, 1000), now, id);
   const draft = getOutboundDraft(id, now)!;
-  notifyDraftUpdated(draft);
+  notifyDraftUpdated(draft, 'failed');
   return draft;
 }
 

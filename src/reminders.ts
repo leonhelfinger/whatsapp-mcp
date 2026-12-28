@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { getDatabase } from './db/index.js';
+import { emitAppEvent } from './events.js';
 
 export type ReminderCondition = 'time' | 'no_reply';
 export type ReminderStatus = 'pending' | 'due' | 'done' | 'cancelled' | 'satisfied';
@@ -85,8 +86,23 @@ export function refreshReminders(now: number = Date.now()): {
         )
         .run(now, now, reminder.id);
       satisfied += Number(result.changes);
+      if (Number(result.changes) > 0) {
+        emitAppEvent('reminder.satisfied', {
+          account_id: reminder.account_id,
+          chat_jid: reminder.chat_jid,
+          data: {
+            reminder_id: reminder.id,
+            message: reminder.message,
+            condition: reminder.condition,
+            due_at: reminder.due_at,
+          },
+        });
+      }
     }
   }
+  const dueBefore = db
+    .prepare("SELECT * FROM reminders WHERE status = 'pending' AND due_at <= ?")
+    .all(now) as Reminder[];
   const dueResult = db
     .prepare(
       `UPDATE reminders
@@ -94,6 +110,18 @@ export function refreshReminders(now: number = Date.now()): {
        WHERE status = 'pending' AND due_at <= ?`
     )
     .run(now, now, now);
+  for (const reminder of dueBefore) {
+    emitAppEvent('reminder.due', {
+      account_id: reminder.account_id,
+      chat_jid: reminder.chat_jid,
+      data: {
+        reminder_id: reminder.id,
+        message: reminder.message,
+        condition: reminder.condition,
+        due_at: reminder.due_at,
+      },
+    });
+  }
   return { satisfied, due: Number(dueResult.changes) };
 }
 

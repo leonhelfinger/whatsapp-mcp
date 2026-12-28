@@ -10,7 +10,7 @@
 
 A self-hosted WhatsApp MCP server with a contact intelligence CRM. It runs on Node.js 20+, TypeScript, Express, Baileys and SQLite, and exists for two reasons: generic LLM replies sound like a stranger, and single-socket WhatsApp bridges stop working once you add a second number.
 
-The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 49 MCP tools.
+The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 58 MCP tools.
 
 ![Contact Intelligence CRM showing a contact profile, writing style metrics and a six-month activity chart](docs/assets/profiles-crm.webp)
 
@@ -21,7 +21,7 @@ The server combines multi-account WhatsApp access with per-contact writing profi
 ```mermaid
 flowchart LR
   C[MCP client] -->|Streamable HTTP or SSE| S[Express server]
-  S --> T[49 MCP tools]
+  S --> T[58 MCP tools]
   S --> UI["CRM UI /profiles"]
   T --> P[Profile engine]
   T --> W[Baileys sockets]
@@ -143,6 +143,8 @@ Outbound sends can require human approval: set `OUTBOUND_CONFIRMATION=required` 
 
 Outbound deliveries are also paced and durable: **quiet hours** (`QUIET_HOURS_START`, `QUIET_HOURS_END`, `QUIET_HOURS_TZ`) defer immediate sends, scheduled messages and retries until the window ends; transient send failures (for example a disconnected account) are captured in a SQLite **outbox** and retried with exponential backoff. `schedule_message` sends text/media later, and `create_reminder` creates time-based or "no reply" follow-up reminders that surface in `get_inbox`. See [`docs/SCHEDULING.md`](docs/SCHEDULING.md).
 
+For server-initiated integrations, MCP clients that support `notifications/message` can call `subscribe_events` and receive matching events (new messages, draft/outbox/reminder events) pushed by the server instead of polling. Admin keys can register signed HTTP webhooks (`create_webhook`) with HMAC-SHA256 signatures and automatic retries. See [`docs/EVENTS.md`](docs/EVENTS.md).
+
 ### Multiple numbers, one URL
 
 ![WhatsApp Accounts dialog showing the shared MCP URL, Connected, Connecting, Scan QR Code and Disconnected states and a local QR pairing view](docs/assets/multi-account.webp)
@@ -170,7 +172,7 @@ Start with these:
 | `wait_for_messages` | Long-poll for the next incoming message with a resumable cursor instead of repeatedly calling the history feed |
 
 <details>
-<summary>Full MCP tool reference (49 tools)</summary>
+<summary>Full MCP tool reference (58 tools)</summary>
 
 **Accounts and sync**
 
@@ -233,6 +235,20 @@ Start with these:
 | `list_reminders` | List reminders (due first) with status, due time, chat and condition |
 | `complete_reminder` | Mark a reminder done |
 | `cancel_reminder` | Cancel a reminder |
+
+**Push subscriptions and webhooks**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `subscribe_events` | Subscribe this MCP session to server-pushed events via `notifications/message` (default `message.received`; supports exact names, `message.*` wildcards, `*`, account and chat filters) |
+| `unsubscribe_events` | Stop server pushes for this MCP session |
+| `get_event_subscription` | Show the current subscription filters and available event types |
+| `create_webhook` | Register a signed HTTP webhook endpoint for selected events; returns the signing secret once |
+| `list_webhooks` | List webhook endpoints (secrets omitted), enabled state and last success/failure times |
+| `update_webhook` | Change a webhook's URL, event filters, description, enabled state or secret |
+| `delete_webhook` | Delete a webhook endpoint (pending deliveries are marked failed) |
+| `list_webhook_deliveries` | Inspect webhook delivery attempts, status codes, errors and next retry times |
+| `retry_webhook_delivery` | Retry a failed webhook delivery manually |
 
 **Conversation recall and memory**
 
@@ -322,6 +338,11 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 | `OUTBOX_POLL_INTERVAL_MS` | `10000` | How often the worker checks due deliveries and reminders |
 | `OUTBOX_RETRY_BASE_MS` | `30000` | Base delay for exponential retry backoff (doubles per attempt, capped at 10 minutes) |
 | `OUTBOX_MAX_ATTEMPTS` | `8` | Attempts before a transient outbox failure becomes permanently failed |
+| `WEBHOOKS_ENABLED` | `true` | Dispatch queued webhook deliveries; set `false` to stop queueing and sending webhooks |
+| `WEBHOOK_POLL_INTERVAL_MS` | `10000` | How often the webhook dispatcher checks due deliveries |
+| `WEBHOOK_RETRY_BASE_MS` | `30000` | Base delay for webhook retry backoff (capped at 10 minutes) |
+| `WEBHOOK_MAX_ATTEMPTS` | `5` | Attempts before a webhook delivery is marked failed |
+| `WEBHOOK_TIMEOUT_MS` | `10000` | Per-attempt HTTP timeout for webhook deliveries |
 | `CRM_PASSWORD` | empty | Dedicated password for the `/profiles` browser Auth Wall. When empty, `API_KEY` is the fallback; if both are empty, the first visit to `/profiles` offers first-run password setup (stored as a scrypt hash in SQLite) |
 | `CRM_SESSION_TTL_MS` | `604800000` | Lifetime of the signed `wa_crm_session` cookie in milliseconds (7 days by default) |
 | `STORAGE_DIR` | `./data` | SQLite database, WhatsApp auth state and downloaded media |
@@ -352,6 +373,7 @@ See [`docs/MONITORING.md`](docs/MONITORING.md) for health diagnostics, warning f
 See [`docs/BACKUPS.md`](docs/BACKUPS.md) for backup/restore commands, the smoke test and the external uptime probe.
 See [`docs/ACCESS_CONTROL.md`](docs/ACCESS_CONTROL.md) for scoped API keys and [`docs/DRAFTS.md`](docs/DRAFTS.md) for the draft-and-confirm workflow.
 See [`docs/SCHEDULING.md`](docs/SCHEDULING.md) for quiet hours, the durable outbox, scheduled sends and reminders.
+See [`docs/EVENTS.md`](docs/EVENTS.md) for the event reference, MCP push subscriptions and signed webhooks.
 
 ## Testing
 
@@ -359,7 +381,7 @@ See [`docs/SCHEDULING.md`](docs/SCHEDULING.md) for quiet hours, the durable outb
 npm run typecheck && npm run build && npm test
 ```
 
-Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, backups/restore and the uptime probe logic. CI runs the same commands on Node 20 and 22.
+Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, event bridge/webhook signing and retries, MCP push subscriptions (including Streamable HTTP), backups/restore and the uptime probe logic. CI runs the same commands on Node 20 and 22.
 
 ## Disclaimer
 
