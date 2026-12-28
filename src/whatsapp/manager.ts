@@ -53,6 +53,11 @@ import {
 import { resolveQuotedMessage } from './quoted.js';
 import { WHATSAPP_SOCKET_OPTIONS } from './socket-options.js';
 import { noteConnectionEvent } from '../health.js';
+import {
+  deliveryStateFromBaileysStatus,
+  isOutboundOptedOut,
+  recordMessageDeliveryState,
+} from '../outbound-controls.js';
 
 export interface AccountRuntime {
   accountId: string;
@@ -795,6 +800,26 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
     }
   });
 
+  sock.ev.on('messages.update', (updates) => {
+    if (rt.stopped) return;
+    for (const update of updates) {
+      const id = update.key?.id;
+      const state = deliveryStateFromBaileysStatus(update.update?.status);
+      if (id && state !== 'unknown') recordMessageDeliveryState(accountId, id, state);
+    }
+  });
+
+  sock.ev.on('message-receipt.update', (receipts) => {
+    if (rt.stopped) return;
+    for (const entry of receipts) {
+      const id = entry.key?.id;
+      if (!id) continue;
+      const receipt = entry.receipt as { readTimestamp?: unknown; receiptTimestamp?: unknown };
+      if (receipt?.readTimestamp) recordMessageDeliveryState(accountId, id, 'read');
+      else if (receipt?.receiptTimestamp) recordMessageDeliveryState(accountId, id, 'delivered');
+    }
+  });
+
   sock.ev.on('contacts.upsert', (contacts) => {
     if (rt.stopped) return;
     for (const contact of contacts) {
@@ -894,6 +919,9 @@ export async function sendWhatsAppMessage(
   }
 
   const { jid, cleanNumber } = normalizePhoneNumber(recipientIdentifier, accountId);
+  if (isOutboundOptedOut(accountId, jid)) {
+    throw new Error(`Recipient ${jid} is opted out of outbound messages.`);
+  }
   const quoted = replyToMessageId
     ? resolveQuotedMessage(accountId, jid, replyToMessageId)
     : undefined;
@@ -926,6 +954,7 @@ export async function sendWhatsAppMessage(
   saveMessage(outgoingMessage);
   emitLiveMessageEvent(outgoingMessage);
   notifyNewMessageForProfiling(outgoingMessage);
+  recordMessageDeliveryState(accountId, messageId, 'sent');
 
   return {
     success: true,
@@ -979,6 +1008,9 @@ export async function sendWhatsAppMedia(
   }
 
   const { jid, cleanNumber } = normalizePhoneNumber(input.recipientIdentifier, accountId);
+  if (isOutboundOptedOut(accountId, jid)) {
+    throw new Error(`Recipient ${jid} is opted out of outbound messages.`);
+  }
   const quoted = input.replyToMessageId
     ? resolveQuotedMessage(accountId, jid, input.replyToMessageId)
     : undefined;
@@ -1028,6 +1060,7 @@ export async function sendWhatsAppMedia(
   saveMessage(outgoingMessage);
   emitLiveMessageEvent(outgoingMessage);
   notifyNewMessageForProfiling(outgoingMessage);
+  recordMessageDeliveryState(accountId, messageId, 'sent');
 
   return {
     success: true,

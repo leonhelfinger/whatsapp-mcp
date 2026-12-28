@@ -55,6 +55,36 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
       value TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS outbound_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at INTEGER NOT NULL,
+      account_id TEXT NOT NULL,
+      tool TEXT NOT NULL,
+      status TEXT NOT NULL,
+      recipient_jid TEXT,
+      message_id TEXT,
+      detail TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_outbound_audit_created_at ON outbound_audit(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_outbound_audit_message ON outbound_audit(message_id);
+
+    CREATE TABLE IF NOT EXISTS outbound_optouts (
+      account_id TEXT NOT NULL,
+      jid TEXT NOT NULL,
+      reason TEXT,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (account_id, jid)
+    );
+
+    CREATE TABLE IF NOT EXISTS message_delivery (
+      account_id TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      state TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (account_id, message_id)
+    );
+
     CREATE TABLE IF NOT EXISTS chats (
       jid TEXT PRIMARY KEY,
       name TEXT,

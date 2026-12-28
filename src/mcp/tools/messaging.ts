@@ -32,9 +32,30 @@ import {
   type McpToolContext,
 } from '../formatters.js';
 import { waitForMessages } from '../message-wait.js';
+import { getMessageDeliveryState, recordOutboundAudit } from '../../outbound-controls.js';
 
 import { logger } from '../../logger.js';
 const VIEWABLE_MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document', 'sticker']);
+
+function logOutboundAudit(
+  accountId: string | undefined,
+  tool: string,
+  status: 'sent' | 'blocked' | 'failed',
+  input: { recipientJid?: string | null; messageId?: string | null; detail?: unknown } = {}
+): void {
+  try {
+    recordOutboundAudit({
+      accountId: accountId || 'unknown',
+      tool,
+      status,
+      recipientJid: input.recipientJid ?? null,
+      messageId: input.messageId ?? null,
+      detail: input.detail === undefined ? null : String(input.detail),
+    });
+  } catch (err) {
+    logger.warn({ err }, '[mcp] Failed to write outbound audit entry');
+  }
+}
 
 export function registerMessagingTools(server: McpServer, ctx: McpToolContext): void {
   server.tool(
@@ -485,12 +506,18 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       account: ctx.accountParam,
     },
     async ({ message_id, emoji, account }) => {
+      let targetAcct: string | undefined;
       try {
-        const targetAcct = ctx.resolveAcct(account);
+        targetAcct = ctx.resolveAcct(account);
         if (targetAcct === 'all') {
           throw new Error('send_reaction needs a specific account, not "all".');
         }
         const result = await sendWhatsAppReaction(message_id, emoji, targetAcct);
+        logOutboundAudit(targetAcct, 'send_reaction', 'sent', {
+          recipientJid: result.chatJid,
+          messageId: result.reactionMessageId,
+          detail: result.removed ? 'reaction removed' : result.emoji,
+        });
         return jsonToolResult({
           status: result.removed ? 'reaction_removed' : 'reaction_sent',
           account_id: result.accountId,
@@ -501,6 +528,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           timestamp: safeIsoDate(result.timestamp) || new Date().toISOString(),
         });
       } catch (err) {
+        logOutboundAudit(targetAcct, 'send_reaction', 'failed', { detail: err });
         return errorToolResult('Failed to send WhatsApp reaction', err);
       }
     }
@@ -523,8 +551,9 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       account: ctx.accountParam,
     },
     async ({ recipient_number, text, reply_to_message_id, account }) => {
+      let targetAcct: string | undefined;
       try {
-        const targetAcct = ctx.resolveAcct(account);
+        targetAcct = ctx.resolveAcct(account);
         if (targetAcct === 'all') {
           throw new Error('send_whatsapp_message needs a specific account, not "all".');
         }
@@ -534,8 +563,14 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           targetAcct,
           reply_to_message_id
         );
+        logOutboundAudit(targetAcct, 'send_whatsapp_message', 'sent', {
+          recipientJid: result.recipient,
+          messageId: result.messageId,
+          detail: text.slice(0, 200),
+        });
         return jsonToolResult({
           status: 'sent',
+          delivery_state: getMessageDeliveryState(result.accountId, result.messageId) ?? 'sent',
           account_id: result.accountId,
           message_id: result.messageId,
           recipient: result.recipient,
@@ -543,6 +578,10 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           timestamp: safeIsoDate(result.timestamp) || new Date().toISOString(),
         });
       } catch (err) {
+        logOutboundAudit(targetAcct, 'send_whatsapp_message',
+          /opted out/i.test(err instanceof Error ? err.message : String(err)) ? 'blocked' : 'failed',
+          { detail: err }
+        );
         return errorToolResult('Failed to send WhatsApp message', err);
       }
     }
@@ -585,8 +624,9 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       reply_to_message_id,
       account,
     }) => {
+      let targetAcct: string | undefined;
       try {
-        const targetAcct = ctx.resolveAcct(account);
+        targetAcct = ctx.resolveAcct(account);
         if (targetAcct === 'all') {
           throw new Error('send_media needs a specific account, not "all".');
         }
@@ -601,8 +641,14 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           replyToMessageId: reply_to_message_id,
           accountIdentifier: targetAcct,
         });
+        logOutboundAudit(targetAcct, 'send_media', 'sent', {
+          recipientJid: result.recipient,
+          messageId: result.messageId,
+          detail: caption || `[${result.mediaType}] ${result.fileName}`,
+        });
         return jsonToolResult({
           status: 'sent',
+          delivery_state: getMessageDeliveryState(result.accountId, result.messageId) ?? 'sent',
           account_id: result.accountId,
           message_id: result.messageId,
           recipient: result.recipient,
@@ -614,6 +660,10 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           timestamp: safeIsoDate(result.timestamp) || new Date().toISOString(),
         });
       } catch (err) {
+        logOutboundAudit(targetAcct, 'send_media',
+          /opted out/i.test(err instanceof Error ? err.message : String(err)) ? 'blocked' : 'failed',
+          { detail: err }
+        );
         return errorToolResult('Failed to send WhatsApp media', err);
       }
     }
