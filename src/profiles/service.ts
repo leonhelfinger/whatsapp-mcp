@@ -180,7 +180,7 @@ export function enrichProfileForUi(
 
   const latestRow = db
     .prepare(
-      `SELECT text, timestamp, from_me, sender_name FROM messages WHERE account_id = ? AND chat_jid IN (${placeholders}) ORDER BY timestamp DESC LIMIT 1`
+      `SELECT text, timestamp, from_me, sender_name FROM messages WHERE account_id = ? AND chat_jid IN (${placeholders}) ORDER BY timestamp DESC, rowid DESC LIMIT 1`
     )
     .get(accountId, ...jids) as
     | { text: string; timestamp: number; from_me: number; sender_name: string | null }
@@ -264,21 +264,27 @@ export function enrichProfileForUi(
 interface ProfileAggregateRow {
   account_id: string;
   chat_jid: string;
+  total: number;
+  mine: number | null;
+  theirs: number | null;
+}
+
+interface ProfileLatestRow {
+  account_id: string;
+  chat_jid: string;
+  rowid: number;
   text: string | null;
   timestamp: number;
   from_me: number;
   sender_name: string | null;
-  total: number;
-  mine: number;
-  theirs: number;
-  rn: number;
 }
 
 /**
- * Batched equivalent of enrichProfileForUi(profile, false): one window-function
- * query produces per-chat counts plus the latest message for every profile,
- * instead of two queries per profile. Kept for list views where monthly activity
- * is not needed.
+ * Batched equivalent of enrichProfileForUi(profile, false), kept for list views
+ * where monthly activity is not needed. A grouped aggregate computes message
+ * counts per chat, and an index-backed latest-message lookup supplies previews.
+ * This avoids the full-table window sort that made the CRM profile list block
+ * the event loop for seconds as the message table grew.
  */
 export function enrichProfilesForUi(profiles: ContactProfile[]): ContactProfile[] {
   if (profiles.length === 0) return [];
@@ -286,65 +292,77 @@ export function enrichProfilesForUi(profiles: ContactProfile[]): ContactProfile[
   const accountIds = Array.from(new Set(profiles.map((p) => p.account_id || 'default')));
   const accountPlaceholders = accountIds.map(() => '?').join(',');
 
-  const rows = db
+  const aggregateRows = db
     .prepare(`
       SELECT
         account_id,
         chat_jid,
-        text,
-        timestamp,
-        from_me,
-        sender_name,
-        COUNT(*) OVER (PARTITION BY account_id, chat_jid) AS total,
-        SUM(CASE WHEN from_me = 1 THEN 1 ELSE 0 END) OVER (PARTITION BY account_id, chat_jid) AS mine,
-        SUM(CASE WHEN from_me = 0 THEN 1 ELSE 0 END) OVER (PARTITION BY account_id, chat_jid) AS theirs,
-        ROW_NUMBER() OVER (
-          PARTITION BY account_id, chat_jid ORDER BY timestamp DESC, rowid DESC
-        ) AS rn
+        COUNT(*) AS total,
+        SUM(CASE WHEN from_me = 1 THEN 1 ELSE 0 END) AS mine,
+        SUM(CASE WHEN from_me = 0 THEN 1 ELSE 0 END) AS theirs
       FROM messages
       WHERE account_id IN (${accountPlaceholders})
+      GROUP BY account_id, chat_jid
     `)
     .all(...accountIds) as ProfileAggregateRow[];
 
-  const indicesByAccountJid = new Map<string, number[]>();
-  profiles.forEach((profile, index) => {
-    const accountId = profile.account_id || 'default';
-    for (const jid of getAllJidsForProfile(profile, accountId)) {
-      const key = `${accountId}\u0000${jid}`;
-      const list = indicesByAccountJid.get(key);
-      if (list) list.push(index);
-      else indicesByAccountJid.set(key, [index]);
-    }
-  });
+  const latestRows = db
+    .prepare(`
+      SELECT m.account_id, m.chat_jid, m.rowid AS rowid, m.text, m.timestamp, m.from_me, m.sender_name
+      FROM (
+        SELECT DISTINCT account_id, chat_jid
+        FROM messages
+        WHERE account_id IN (${accountPlaceholders})
+      ) AS c
+      JOIN messages AS m ON m.rowid = (
+        SELECT m2.rowid
+        FROM messages AS m2
+        WHERE m2.account_id = c.account_id AND m2.chat_jid = c.chat_jid
+        ORDER BY m2.timestamp DESC, m2.rowid DESC
+        LIMIT 1
+      )
+    `)
+    .all(...accountIds) as ProfileLatestRow[];
 
-  const aggregates = new Map<
-    number,
-    { total: number; mine: number; theirs: number; latest?: ProfileAggregateRow }
-  >();
-
-  for (const row of rows) {
-    if (Number(row.rn) !== 1) continue;
-    const indices = indicesByAccountJid.get(`${row.account_id}\u0000${row.chat_jid}`);
-    if (!indices) continue;
-    for (const index of indices) {
-      const aggregate = aggregates.get(index) || { total: 0, mine: 0, theirs: 0 };
-      aggregate.total += Number(row.total) || 0;
-      aggregate.mine += Number(row.mine) || 0;
-      aggregate.theirs += Number(row.theirs) || 0;
-      if (!aggregate.latest || Number(row.timestamp) > Number(aggregate.latest.timestamp)) {
-        aggregate.latest = row;
-      }
-      aggregates.set(index, aggregate);
-    }
+  const aggregates = new Map<string, { total: number; mine: number; theirs: number }>();
+  for (const row of aggregateRows) {
+    aggregates.set(`${row.account_id}\u0000${row.chat_jid}`, {
+      total: Number(row.total) || 0,
+      mine: Number(row.mine) || 0,
+      theirs: Number(row.theirs) || 0,
+    });
+  }
+  const latestByChat = new Map<string, ProfileLatestRow>();
+  for (const row of latestRows) {
+    latestByChat.set(`${row.account_id}\u0000${row.chat_jid}`, row);
   }
 
-  return profiles.map((profile, index) => {
+  return profiles.map((profile) => {
     const accountId = profile.account_id || 'default';
-    const aggregate = aggregates.get(index);
-    const total = aggregate?.total || 0;
-    const mine = aggregate?.mine || 0;
-    const theirs = aggregate?.theirs || 0;
-    const latest = aggregate?.latest;
+    const jids = getAllJidsForProfile(profile, accountId);
+    let total = 0;
+    let mine = 0;
+    let theirs = 0;
+    let latest: ProfileLatestRow | undefined;
+    for (const jid of jids) {
+      const key = `${accountId}\u0000${jid}`;
+      const aggregate = aggregates.get(key);
+      if (aggregate) {
+        total += aggregate.total;
+        mine += aggregate.mine;
+        theirs += aggregate.theirs;
+      }
+      const row = latestByChat.get(key);
+      if (
+        row &&
+        (!latest ||
+          Number(row.timestamp) > Number(latest.timestamp) ||
+          (Number(row.timestamp) === Number(latest.timestamp) &&
+            Number(row.rowid) > Number(latest.rowid)))
+      ) {
+        latest = row;
+      }
+    }
     const lastTs = latest?.timestamp ? Number(latest.timestamp) : profile.last_analyzed_msg_ts || null;
     const closenessScore = computeClosenessScore({
       total,
@@ -360,7 +378,8 @@ export function enrichProfilesForUi(profiles: ContactProfile[]): ContactProfile[
     } else if (preview && profile.is_group && latest?.sender_name) {
       preview = `${latest.sender_name}: ${preview}`;
     }
-    const replySignals = getReplySignalsForJids(accountId, getAllJidsForProfile(profile, accountId));
+    const replySignals =
+      total > 0 ? getReplySignalsForJids(accountId, jids) : { avg_reply_minutes: null, open_commitment: null };
 
     return {
       ...profile,

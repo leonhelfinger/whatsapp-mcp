@@ -347,6 +347,18 @@ describe('batched profile enrichment equivalence', () => {
         timestamp: 4000,
       })
     );
+    // Same timestamp as n3, but inserted later: the higher rowid wins the tie.
+    saveMessage(
+      makeMsg({
+        id: 'n5',
+        chat_jid: jid,
+        text: 'tie at the same timestamp',
+        from_me: 1,
+        sender_jid: 'me@s.whatsapp.net',
+        sender_name: 'Me',
+        timestamp: 5000,
+      })
+    );
     upsertProfileSmartMerge({
       account_id: 'default',
       jid,
@@ -386,7 +398,7 @@ describe('batched profile enrichment equivalence', () => {
     assert.equal(listed.length, 2);
     const nina = listed.find((p) => p.display_name === 'Nina Berger');
     assert.ok(nina);
-    assert.equal(nina.last_message_preview, 'You: latest from merged jid');
+    assert.equal(nina.last_message_preview, 'You: tie at the same timestamp');
     assert.equal(nina.last_active_time, 5000);
 
     const raw = listed.map((profile) => getProfileByJid(profile.jid, profile.account_id)!);
