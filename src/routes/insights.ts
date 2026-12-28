@@ -9,7 +9,7 @@ const STOP_WORDS = new Set([
 ]);
 
 /** Real MCP tools registered in src/mcp/tools (used only for the status header). */
-const MCP_TOOL_COUNT = 49;
+const MCP_TOOL_COUNT = 58;
 const MCP_CLIENT_COUNT = 3;
 
 function searchableQuery(raw: string): string {

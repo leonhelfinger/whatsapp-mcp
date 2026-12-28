@@ -114,10 +114,10 @@ describe('MCP tools: view_media and send_reaction', () => {
     delete process.env.STORAGE_DIR;
   });
 
-  it('registers 49 tools including inbox workflow, recall, outbound safety, drafts, outbox and reminders', async () => {
+  it('registers 58 tools including inbox workflow, recall, outbound safety, drafts, outbox, reminders, push and webhooks', async () => {
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name);
-    assert.equal(names.length, 49);
+    assert.equal(names.length, 58);
     assert.ok(names.includes('wait_for_messages'));
     assert.ok(names.includes('get_message_delivery_status'));
     assert.ok(names.includes('set_outbound_opt_out'));
@@ -129,6 +129,10 @@ describe('MCP tools: view_media and send_reaction', () => {
     assert.ok(names.includes('list_outbox'));
     assert.ok(names.includes('create_reminder'));
     assert.ok(names.includes('list_reminders'));
+    assert.ok(names.includes('subscribe_events'));
+    assert.ok(names.includes('unsubscribe_events'));
+    assert.ok(names.includes('create_webhook'));
+    assert.ok(names.includes('list_webhook_deliveries'));
     assert.deepEqual(
       names.filter((name) => !(name in TOOL_SCOPES)),
       [],

@@ -23,6 +23,10 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 - Reminders: `create_reminder` (`time` or `no_reply` conditions), `list_reminders`, `complete_reminder`, `cancel_reminder`; no-reply reminders are satisfied by the first inbound message after creation and due reminders surface in `get_inbox` (`due_reminders_count`, `due_reminders`).
 - Operator API routes `/api/outbox` (list, retry, cancel) and `/api/reminders` (list, complete, cancel); authorized `/health` now includes outbox counts, due reminder count and quiet-hours status.
 - `docs/SCHEDULING.md` covering quiet hours, the outbox worker/retry rules, scheduled sends, reminders and their limits.
+- Application event bus bridging live messages, profile/account updates, draft lifecycle, outbox delivery and reminders into one event stream (`message.received`, `message.sent`, `draft.*`, `outbox.*`, `reminder.*`, `profile.updated`, `account.updated`).
+- MCP push subscriptions: `subscribe_events` (event names/wildcards, optional account and chat filters), `unsubscribe_events` and `get_event_subscription`. Matching events are pushed to the MCP session as standard `notifications/message` logging notifications (logger `whatsapp-mcp`, `data.event: "whatsapp_event"`), including over Streamable HTTP; subscriptions are session-bound and cleaned up on close.
+- Signed HTTP webhooks: `webhook_endpoints` / `webhook_deliveries` tables, admin-only MCP tools `create_webhook`, `list_webhooks`, `update_webhook`, `delete_webhook`, `list_webhook_deliveries`, `retry_webhook_delivery`; JSON event POSTs with `X-Webhook-Event`, `X-Webhook-Id`, `X-Webhook-Timestamp`, `X-Webhook-Attempt` and `X-Webhook-Signature: sha256=HMAC-SHA256("<timestamp>.<raw body>")`; durable queued delivery with exponential backoff, max attempts, crash recovery and manual retry.
+- `docs/EVENTS.md` with the event reference, receiver verification examples, push subscription client example, retry semantics and security notes.
 
 ### Fixed
 
@@ -32,7 +36,7 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 
 ### Changed
 
-- MCP tool count is now 49 (35 + 6 draft tools + 4 outbox/scheduling + 4 reminder tools); server instructions explain confirmation mode, drafts and scoped-key permission errors.
+- MCP tool count is now 58 (35 + 6 draft + 4 outbox/scheduling + 4 reminder + 3 push-subscription + 6 webhook tools); server instructions explain confirmation mode, drafts, scoped-key permission errors, push subscriptions and webhooks.
 - `outbound_audit` gained an `auth_label` column (auto-migrated) and `drafted` audit status.
 
 ## [2.0.0] - 2026-12-28

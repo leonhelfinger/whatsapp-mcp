@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { normalizePhoneNumber } from './db/index.js';
 import { getDatabase } from './db/index.js';
+import { emitAppEvent } from './events.js';
 import { getQuietHoursConfig, nextAllowedSendTime } from './quiet-hours.js';
 
 export type OutboxKind = 'text' | 'media';
@@ -177,7 +178,20 @@ export function enqueueOutbox(input: EnqueueOutboxInput): OutboxItem {
     )
     .run(row);
 
-  return getOutboxItem(id)!;
+  const item = getOutboxItem(id)!;
+  emitAppEvent('outbox.queued', {
+    account_id: item.account_id,
+    chat_jid: item.recipient_jid,
+    data: {
+      outbox_id: item.id,
+      reason: item.reason,
+      kind: item.kind,
+      scheduled_for: item.scheduled_for,
+      next_attempt_at: item.next_attempt_at,
+      draft_id: item.draft_id,
+    },
+  });
+  return item;
 }
 
 export function getOutboxItem(id: string): OutboxItem | null {

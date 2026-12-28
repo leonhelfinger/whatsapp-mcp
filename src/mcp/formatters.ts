@@ -328,6 +328,10 @@ MANDATORY WORKFLOW RULES:
 6. QUIET HOURS, SCHEDULING AND REMINDERS:
    - If \`send_whatsapp_message\` or \`send_media\` returns \`status: "queued"\`, the message was NOT lost: it is in the durable outbox (quiet hours or a transient failure) and will be delivered automatically. Use \`list_outbox\` to inspect the queue and \`cancel_outbox_item\` if plans change.
    - Use \`schedule_message\` for future sends (it respects quiet hours) and \`create_reminder\` for follow-ups, including \`if_no_reply\` reminders tied to a chat.
-   - Reminders do not send WhatsApp messages themselves; \`get_inbox\` lists due reminders as \`due_reminders\` for you to act on or complete.`;
+   - Reminders do not send WhatsApp messages themselves; \`get_inbox\` lists due reminders as \`due_reminders\` for you to act on or complete.
+
+7. PUSH SUBSCRIPTIONS AND WEBHOOKS:
+   - If your client handles MCP \`notifications/message\`, call \`subscribe_events\` to receive matching events (default \`message.received\`) pushed by the server instead of polling \`wait_for_messages\`; \`unsubscribe_events\` stops them. Notifications use logger \`whatsapp-mcp\` and \`data.event: "whatsapp_event"\`.
+   - Admin keys can register signed HTTP webhooks with \`create_webhook\` for events such as \`message.received\`, \`draft.sent\`, \`outbox.failed\` and \`reminder.due\`. Verify \`X-Webhook-Signature\` as \`sha256=HMAC-SHA256("<X-Webhook-Timestamp>.<raw body>")\` using the endpoint secret.`;
 
 export type ToolRegistrar = (server: McpServer, ctx: McpToolContext) => void;

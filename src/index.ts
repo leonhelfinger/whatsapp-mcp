@@ -9,6 +9,9 @@ import { backfillTopProfiles } from './profiles/index.js';
 import { startServer } from './server.js';
 import { startHealthAlertMonitor, stopHealthAlertMonitor } from './health-alerts.js';
 import { startOutboxWorker, stopOutboxWorker } from './outbox-worker.js';
+import { initEventBridge } from './events.js';
+import { initPushSubscriptions } from './push-subscriptions.js';
+import { startWebhookDispatcher, stopWebhookDispatcher } from './webhooks.js';
 import { initAllWhatsAppAccounts, shutdownAllWhatsAppAccounts } from './whatsapp/index.js';
 
 import { logger } from './logger.js';
@@ -40,11 +43,15 @@ async function main() {
 
   startHealthAlertMonitor();
   startOutboxWorker();
+  initEventBridge();
+  initPushSubscriptions();
+  startWebhookDispatcher();
 
   const shutdown = () => {
     logger.info('\n[main] Shutting down gracefully...');
     stopHealthAlertMonitor();
     stopOutboxWorker();
+    stopWebhookDispatcher();
     shutdownAllWhatsAppAccounts();
     closeDatabase();
     process.exit(0);
