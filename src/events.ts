@@ -18,6 +18,10 @@ export const APP_EVENT_TYPES = [
   'outbox.failed',
   'reminder.due',
   'reminder.satisfied',
+  'task.created',
+  'task.updated',
+  'task.completed',
+  'task.deleted',
   'automation.triggered',
 ] as const;
 

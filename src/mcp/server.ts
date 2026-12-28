@@ -6,6 +6,7 @@ import { APP_VERSION } from '../version.js';
 import { MCP_SERVER_INSTRUCTIONS, type McpToolContext } from './formatters.js';
 import { installToolScopeGuard } from './tool-scopes.js';
 import { registerAccountTools } from './tools/accounts.js';
+import { registerAnalyticsTools } from './tools/analytics.js';
 import { registerDraftTools } from './tools/drafts.js';
 import { registerMessagingTools } from './tools/messaging.js';
 import { registerOutboxTools } from './tools/outbox.js';
@@ -14,6 +15,7 @@ import { registerProfileTools } from './tools/profiles.js';
 import { registerPushTools } from './tools/push.js';
 import { registerRecallTools } from './tools/recall.js';
 import { registerReminderTools } from './tools/reminders.js';
+import { registerTaskTools } from './tools/tasks.js';
 import { registerWebhookTools } from './tools/webhooks.js';
 import { registerWorkflowTools } from './tools/workflow.js';
 
@@ -61,6 +63,8 @@ export function createWhatsAppMcpServer(options: CreateMcpServerOptions = {}): M
   registerReminderTools(server, ctx);
   registerPushTools(server, ctx);
   registerWebhookTools(server, ctx);
+  registerTaskTools(server, ctx);
+  registerAnalyticsTools(server, ctx);
   registerRecallTools(server, ctx);
   registerWorkflowTools(server, ctx);
 

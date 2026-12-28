@@ -27,6 +27,10 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 - MCP push subscriptions: `subscribe_events` (event names/wildcards, optional account and chat filters), `unsubscribe_events` and `get_event_subscription`. Matching events are pushed to the MCP session as standard `notifications/message` logging notifications (logger `whatsapp-mcp`, `data.event: "whatsapp_event"`), including over Streamable HTTP; subscriptions are session-bound and cleaned up on close.
 - Signed HTTP webhooks: `webhook_endpoints` / `webhook_deliveries` tables, admin-only MCP tools `create_webhook`, `list_webhooks`, `update_webhook`, `delete_webhook`, `list_webhook_deliveries`, `retry_webhook_delivery`; JSON event POSTs with `X-Webhook-Event`, `X-Webhook-Id`, `X-Webhook-Timestamp`, `X-Webhook-Attempt` and `X-Webhook-Signature: sha256=HMAC-SHA256("<timestamp>.<raw body>")`; durable queued delivery with exponential backoff, max attempts, crash recovery and manual retry.
 - `docs/EVENTS.md` with the event reference, receiver verification examples, push subscription client example, retry semantics and security notes.
+- Thread-level tasks: `chat_tasks` table and MCP tools `create_task`, `list_tasks`, `update_task`, `complete_task`, `delete_task` (multiple tasks per chat, optional due date and assignee, open/done/cancelled states, overdue and completed filters); `get_inbox` now includes `open_tasks`, `open_tasks_count` and `overdue_tasks_count`; REST routes `/api/tasks` (GET read; POST/PATCH/complete/DELETE admin/browser); task events `task.created/updated/completed/deleted` for push/webhooks; `docs/TASKS.md`.
+- Analytics: `get_analytics` MCP tool and `GET /api/analytics` with message totals/daily UTC series, first-response stats (average/median/p90, response rate), chat health (awaiting reply, active 7d, stale 7/30 days, unread), busiest chats, profile AI-refresh queue, outbox/draft/reminder counts, health snapshot history and human-readable insights; `docs/ANALYTICS.md`.
+- Health snapshots: `health_snapshots` table recorded by the background worker every `HEALTH_SNAPSHOT_INTERVAL_MS` (default 5 min, kept 90 days) capturing account connectivity, outbox/reminder/draft counts; exposed in analytics.
+- Authorized `/health` now also reports `tasks: { open, overdue }`.
 
 ### Fixed
 
@@ -36,7 +40,7 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 
 ### Changed
 
-- MCP tool count is now 58 (35 + 6 draft + 4 outbox/scheduling + 4 reminder + 3 push-subscription + 6 webhook tools); server instructions explain confirmation mode, drafts, scoped-key permission errors, push subscriptions and webhooks.
+- MCP tool count is now 64 (35 + 6 draft + 4 outbox/scheduling + 4 reminder + 3 push-subscription + 6 webhook + 5 task + 1 analytics tools); server instructions explain confirmation mode, drafts, scoped-key permission errors, push subscriptions, webhooks, tasks and analytics.
 - `outbound_audit` gained an `auth_label` column (auto-migrated) and `drafted` audit status.
 
 ## [2.0.0] - 2026-12-28

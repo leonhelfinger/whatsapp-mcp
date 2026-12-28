@@ -332,6 +332,10 @@ MANDATORY WORKFLOW RULES:
 
 7. PUSH SUBSCRIPTIONS AND WEBHOOKS:
    - If your client handles MCP \`notifications/message\`, call \`subscribe_events\` to receive matching events (default \`message.received\`) pushed by the server instead of polling \`wait_for_messages\`; \`unsubscribe_events\` stops them. Notifications use logger \`whatsapp-mcp\` and \`data.event: "whatsapp_event"\`.
-   - Admin keys can register signed HTTP webhooks with \`create_webhook\` for events such as \`message.received\`, \`draft.sent\`, \`outbox.failed\` and \`reminder.due\`. Verify \`X-Webhook-Signature\` as \`sha256=HMAC-SHA256("<X-Webhook-Timestamp>.<raw body>")\` using the endpoint secret.`;
+   - Admin keys can register signed HTTP webhooks with \`create_webhook\` for events such as \`message.received\`, \`draft.sent\`, \`outbox.failed\`, \`reminder.due\` and \`task.created\`. Verify \`X-Webhook-Signature\` as \`sha256=HMAC-SHA256("<X-Webhook-Timestamp>.<raw body>")\` using the endpoint secret.
+
+8. THREAD TASKS AND ANALYTICS:
+   - \`create_task\` attaches a task to a chat (multiple tasks per chat, optional due date/assignee); use \`list_tasks\` (default active/open, overdue first), \`update_task\`, \`complete_task\` and \`delete_task\`. \`get_inbox\` includes \`open_tasks\`, \`open_tasks_count\` and \`overdue_tasks_count\`.
+   - \`get_analytics\` summarizes message volume by day, first-response times, awaiting/stale chats, busiest chats, profile AI-refresh queue, outbox/draft/reminder counts and health-snapshot history for a period.`;
 
 export type ToolRegistrar = (server: McpServer, ctx: McpToolContext) => void;

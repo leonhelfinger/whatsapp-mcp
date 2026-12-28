@@ -265,9 +265,10 @@ export function listOutboundDrafts(options: ListOutboundDraftsOptions = {}): Out
 
 export function countOutboundDrafts(
   status: OutboundDraftStatus | 'all' = 'pending',
-  accountId?: string
+  accountId?: string,
+  now: number = Date.now()
 ): number {
-  expireDrafts(Date.now());
+  expireDrafts(now);
   const clauses: string[] = [];
   const params: string[] = [];
   if (status !== 'all') {

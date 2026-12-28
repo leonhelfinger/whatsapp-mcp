@@ -10,6 +10,12 @@ import {
   type WorkflowStatus,
 } from '../../workflow.js';
 import { countDueReminders, listReminders, summarizeReminder } from '../../reminders.js';
+import {
+  countOpenTasks,
+  countOverdueTasks,
+  listTasks,
+  summarizeTask,
+} from '../../tasks.js';
 
 function serializeWorkflow(workflow: ChatWorkflow) {
   return {
@@ -47,10 +53,18 @@ export function registerWorkflowTools(server: McpServer, ctx: McpToolContext): v
           status: 'due',
           limit: 20,
         });
+        const openTasks = listTasks({
+          accountId: reminderAccount,
+          status: 'active',
+          limit: 20,
+        });
         return jsonToolResult({
           count: items.length,
           due_reminders_count: countDueReminders(reminderAccount),
           due_reminders: dueReminders.map(summarizeReminder),
+          open_tasks_count: countOpenTasks(reminderAccount),
+          overdue_tasks_count: countOverdueTasks(reminderAccount),
+          open_tasks: openTasks.map(summarizeTask),
           inbox: items.map((item) => ({
             ...item,
             last_active_time: safeIsoDate(item.last_active_time),
