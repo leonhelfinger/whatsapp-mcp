@@ -8,7 +8,7 @@
 
 A self-hosted WhatsApp MCP server with a contact intelligence CRM. It runs on Node.js 20+, TypeScript, Express, Baileys and SQLite, and exists for two reasons: generic LLM replies sound like a stranger, and single-socket WhatsApp bridges stop working once you add a second number.
 
-The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 32 MCP tools.
+The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 35 MCP tools.
 
 ![Contact Intelligence CRM showing a contact profile, writing style metrics and a six-month activity chart](docs/assets/profiles-crm.webp)
 
@@ -19,7 +19,7 @@ The server combines multi-account WhatsApp access with per-contact writing profi
 ```mermaid
 flowchart LR
   C[MCP client] -->|Streamable HTTP or SSE| S[Express server]
-  S --> T[32 MCP tools]
+  S --> T[35 MCP tools]
   S --> UI["CRM UI /profiles"]
   T --> P[Profile engine]
   T --> W[Baileys sockets]
@@ -146,7 +146,7 @@ Start with these:
 | `wait_for_messages` | Long-poll for the next incoming message with a resumable cursor instead of repeatedly calling the history feed |
 
 <details>
-<summary>Full MCP tool reference (32 tools)</summary>
+<summary>Full MCP tool reference (35 tools)</summary>
 
 **Accounts and sync**
 
@@ -195,6 +195,14 @@ Start with these:
 | `save_conversation_memory` | Save a durable note for one conversation |
 | `list_conversation_memories` | List saved notes for a chat or account |
 
+**Inbox workflow**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `get_inbox` | Unread chats with awaiting-reply state, pins, mute/snooze filters and suggested next action |
+| `update_chat_workflow` | Pin, mute, snooze, set a task and mark a chat open/done |
+| `mark_chat_read` | Mark a chat's unread incoming messages read locally and clear its unread count |
+
 **Contact profiles**
 
 | Tool | Purpose |
@@ -236,6 +244,14 @@ around a search hit, and `get_conversation_digest` gives an agent a compact
 conversation snapshot without replaying the full history. Agents can persist
 useful facts with `save_conversation_memory`. See
 [`docs/RECALL.md`](docs/RECALL.md).
+
+### Inbox workflow
+
+`get_inbox` returns a filtered, prioritized view of conversations. Per-chat
+workflow fields live in SQLite: pin, mute, snooze until a timestamp, a task,
+and an open/done status. Use `update_chat_workflow` to change them and
+`mark_chat_read` to clear local unread counts. See
+[`docs/WORKFLOW.md`](docs/WORKFLOW.md).
 
 ## Configuration
 

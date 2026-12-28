@@ -98,6 +98,21 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
     CREATE INDEX IF NOT EXISTS idx_conversation_memories_chat
       ON conversation_memories(account_id, chat_jid, updated_at DESC);
 
+    CREATE TABLE IF NOT EXISTS chat_workflow (
+      account_id TEXT NOT NULL,
+      chat_jid TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      muted INTEGER NOT NULL DEFAULT 0,
+      snoozed_until INTEGER,
+      task TEXT,
+      status TEXT NOT NULL DEFAULT 'open',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (account_id, chat_jid)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_chat_workflow_status
+      ON chat_workflow(status, snoozed_until);
+
     CREATE TABLE IF NOT EXISTS chats (
       jid TEXT PRIMARY KEY,
       name TEXT,
