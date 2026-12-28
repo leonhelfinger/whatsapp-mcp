@@ -5,6 +5,7 @@ import { APP_VERSION } from '../version.js';
 import { MCP_SERVER_INSTRUCTIONS, type McpToolContext } from './formatters.js';
 import { registerAccountTools } from './tools/accounts.js';
 import { registerMessagingTools } from './tools/messaging.js';
+import { registerOutboundTools } from './tools/outbound.js';
 import { registerProfileTools } from './tools/profiles.js';
 
 export function createWhatsAppMcpServer(): McpServer {
@@ -34,6 +35,7 @@ export function createWhatsAppMcpServer(): McpServer {
   registerAccountTools(server, ctx);
   registerMessagingTools(server, ctx);
   registerProfileTools(server, ctx);
+  registerOutboundTools(server, ctx);
 
   return server;
 }

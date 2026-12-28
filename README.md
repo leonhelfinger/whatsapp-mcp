@@ -8,7 +8,7 @@
 
 A self-hosted WhatsApp MCP server with a contact intelligence CRM. It runs on Node.js 20+, TypeScript, Express, Baileys and SQLite, and exists for two reasons: generic LLM replies sound like a stranger, and single-socket WhatsApp bridges stop working once you add a second number.
 
-The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 24 MCP tools.
+The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 28 MCP tools.
 
 ![Contact Intelligence CRM showing a contact profile, writing style metrics and a six-month activity chart](docs/assets/profiles-crm.webp)
 
@@ -19,7 +19,7 @@ The server combines multi-account WhatsApp access with per-contact writing profi
 ```mermaid
 flowchart LR
   C[MCP client] -->|Streamable HTTP or SSE| S[Express server]
-  S --> T[24 MCP tools]
+  S --> T[28 MCP tools]
   S --> UI["CRM UI /profiles"]
   T --> P[Profile engine]
   T --> W[Baileys sockets]
@@ -146,7 +146,7 @@ Start with these:
 | `wait_for_messages` | Long-poll for the next incoming message with a resumable cursor instead of repeatedly calling the history feed |
 
 <details>
-<summary>Full MCP tool reference (24 tools)</summary>
+<summary>Full MCP tool reference (28 tools)</summary>
 
 **Accounts and sync**
 
@@ -177,6 +177,15 @@ Start with these:
 | `send_media` | Send an image, video, audio or document from a local path or URL; supports `caption`, `file_name`, `mimetype`, `ptt` and `reply_to_message_id` |
 | `send_reaction` | Add or remove an emoji reaction on a message |
 
+**Outbound safety**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `get_message_delivery_status` | Last observed sent / delivered / read state for a message |
+| `set_outbound_opt_out` | Block or unblock outbound messages to a contact or JID |
+| `list_outbound_opt_outs` | List contacts blocked by the do-not-contact control |
+| `list_outbound_audit` | Recent outbound action audit trail with result and message ID |
+
 **Contact profiles**
 
 | Tool | Purpose |
@@ -202,6 +211,13 @@ The response includes an opaque `cursor`. Pass it to the next call to pick up
 any messages that arrived between calls before starting the next wait. A new
 call without a cursor starts from the current time. Read the details in
 [`docs/WAITING.md`](docs/WAITING.md).
+
+### Outbound safety
+
+Outbound sends now check a persistent opt-out list and write an audit entry. Send
+results also include `delivery_state`, which is updated from Baileys delivery
+and read receipts. See [`docs/OUTBOUND_SAFETY.md`](docs/OUTBOUND_SAFETY.md) for
+the tools, storage details and limitations.
 
 ## Configuration
 
