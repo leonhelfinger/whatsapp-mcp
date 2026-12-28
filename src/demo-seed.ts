@@ -309,7 +309,7 @@ export async function seedDemoDataAsync(
   updateChatWorkflow('default', STUDIO, { task: 'Confirm October studio slots by Friday' });
 
   // --- Thread tasks ----------------------------------------------------------
-  const overdueTask = createTask({
+  createTask({
     accountId: 'default',
     chatJid: MAYA,
     chatName: 'Maya Berger',

@@ -1,5 +1,6 @@
 import express from 'express';
-import { getApiKey, getCrmSessionTtlMs, isDemoMode } from '../config.js';
+import { rateLimit } from 'express-rate-limit';
+import { getApiKey, getCrmSessionTtlMs, getRateLimitRpm, isDemoMode } from '../config.js';
 import {
   getCrmSessionSecret,
   isCrmAuthRequired,
@@ -48,7 +49,20 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
       windowMs: LOGIN_LOCKOUT_WINDOW_MS,
     });
 
-  app.get('/api/auth/session', (req, res) => {
+  app.get(
+    '/api/auth/session',
+    rateLimit({
+      windowMs: 60_000,
+      limit: () => {
+        const rpm = getRateLimitRpm();
+        return rpm > 0 ? rpm : 100_000;
+      },
+      standardHeaders: 'draft-7',
+      legacyHeaders: false,
+      validate: false,
+      message: { error: 'Too Many Requests' },
+    }),
+    (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (isDemoMode() && !isCrmAuthRequired()) {
       res.json({ auth_required: false, authenticated: true, demo_mode: true });
@@ -63,7 +77,8 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
       authenticated: isCrmRequestAuthenticated(req, getApiKey()),
       ...(isDemoMode() ? { demo_mode: true } : {}),
     });
-  });
+    }
+  );
 
   app.post(
     '/api/auth/setup',

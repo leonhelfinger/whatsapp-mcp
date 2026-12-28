@@ -118,10 +118,9 @@ function setEnvValue(content, key, value) {
   return `${content.replace(/\s*$/, '')}\n${key}=${value}\n`;
 }
 
-function parseEnvFile(file) {
+function parseEnvContent(content) {
   const values = {};
-  if (!fs.existsSync(file)) return values;
-  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+  for (const line of String(content || '').split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
     const eq = trimmed.indexOf('=');
@@ -235,15 +234,25 @@ async function main() {
     console.error(`Could not find ${envExamplePath}. Run the installer from a WhatsApp MCP checkout or pass --dir.`);
     process.exit(1);
   }
-  const existingEnv = parseEnvFile(envPath);
+  let existingContent = null;
+  try {
+    existingContent = fs.readFileSync(envPath, 'utf8');
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') throw err;
+  }
+  const existingEnv = parseEnvContent(existingContent || '');
   const port = options.port ?? (Number(existingEnv.PORT) || 8080);
-  const envExisted = fs.existsSync(envPath);
+  const envExisted = existingContent !== null;
 
   if (!envExisted || options.force) {
-    if (envExisted && options.force) {
+    if (existingContent !== null && options.force) {
       const backup = `${envPath}.bak-${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}`;
-      fs.copyFileSync(envPath, backup);
-      fs.chmodSync(backup, 0o600);
+      fs.writeFileSync(backup, existingContent, { mode: 0o600, flag: 'wx' });
+      try {
+        fs.chmodSync(backup, 0o600);
+      } catch {
+        // best effort on filesystems without chmod
+      }
       console.log(`Existing .env backed up to ${backup}`);
     }
     const template = fs.readFileSync(envExamplePath, 'utf8');
@@ -261,7 +270,10 @@ async function main() {
     }
   }
 
-  const env = parseEnvFile(envPath);
+  const env =
+    envExisted && !options.force
+      ? existingEnv
+      : parseEnvContent(fs.readFileSync(envPath, 'utf8'));
   const adminToken = findAdminToken(env);
   const major = Number(process.versions.node.split('.')[0]);
   if (major < 20) {

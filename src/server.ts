@@ -1,5 +1,6 @@
 import cors from 'cors';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -445,16 +446,30 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   }
 
   const crmAccess = createCrmAccessMiddleware(apiKey);
-  app.use('/api', (req, res, next) => {
-    if (isDemoMode()) {
-      const method = (req.method || 'GET').toUpperCase();
-      if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
-        res.status(403).json({ error: 'Demo mode is read-only.' });
-        return;
+  app.use(
+    '/api',
+    rateLimit({
+      windowMs: 60_000,
+      limit: () => {
+        const rpm = getRateLimitRpm();
+        return rpm > 0 ? rpm : 100_000;
+      },
+      standardHeaders: 'draft-7',
+      legacyHeaders: false,
+      validate: false,
+      message: { error: 'Too Many Requests' },
+    }),
+    (req, res, next) => {
+      if (isDemoMode()) {
+        const method = (req.method || 'GET').toUpperCase();
+        if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+          res.status(403).json({ error: 'Demo mode is read-only.' });
+          return;
+        }
       }
+      crmAccess(req, res, next);
     }
-    crmAccess(req, res, next);
-  });
+  );
   app.use('/media', crmAccess);
 
   // Unauthenticated browser requests to /qr go back to the CRM Auth Wall.
