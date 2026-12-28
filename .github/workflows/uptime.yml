@@ -1,0 +1,93 @@
+name: Uptime probe
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      health_url:
+        description: 'Override the health endpoint (defaults to HEALTH_URL or production)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: uptime-probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HEALTH_URL: ${{ inputs.health_url || vars.HEALTH_URL || 'https://whatsapp.onlyzero.xyz/health' }}
+    steps:
+      - name: Probe the public health endpoint
+        id: probe
+        run: |
+          ok=0
+          for attempt in 1 2 3; do
+            echo "Attempt ${attempt}"
+            if body=$(curl -fsS --max-time 15 "$HEALTH_URL" 2>/dev/null); then
+              if printf '%s' "$body" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("status") == "online" else 1)'; then
+                ok=1
+                break
+              fi
+            fi
+            if [ "$attempt" -lt 3 ]; then sleep 15; fi
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "Health probe failed for $HEALTH_URL"
+            exit 1
+          fi
+          echo "Health probe passed for $HEALTH_URL"
+
+      - name: Open or update an uptime issue
+        if: steps.probe.outcome == 'failure'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const title = 'Uptime alert: WhatsApp MCP';
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'open', per_page: 100
+            });
+            const existing = open.find((issue) => !issue.pull_request && issue.title === title);
+            const now = new Date().toISOString();
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: existing.number,
+                body: `Still failing at ${now} — ${context.payload.repository.html_url}`
+              });
+            } else {
+              await github.rest.issues.create({
+                owner, repo, title,
+                body: `The external health probe failed at ${now}.\n\nEndpoint: ${process.env.HEALTH_URL}`
+              });
+            }
+
+      - name: Close the uptime issue after recovery
+        if: steps.probe.outcome == 'success'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const title = 'Uptime alert: WhatsApp MCP';
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'open', per_page: 100
+            });
+            const existing = open.find((issue) => !issue.pull_request && issue.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: existing.number,
+                body: `Recovered at ${new Date().toISOString()} — health probe is passing again.`
+              });
+              await github.rest.issues.update({
+                owner, repo, issue_number: existing.number, state: 'closed'
+              });
+            }

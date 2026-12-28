@@ -64,3 +64,9 @@ and returns 200 while the process is alive.
 
 The service also logs the last connection event time, so after a recovery the
 `diagnostics.last_connection_event_at` value should be recent.
+
+The repo includes a GitHub-hosted probe in `.github/workflows/uptime.yml`:
+every 15 minutes it checks the public `/health` endpoint three times, opens or
+updates an uptime GitHub issue on failure and comments/closes it after
+recovery. Set the repository variable `HEALTH_URL` to use another endpoint.
+See `docs/BACKUPS.md` for the backup, restore and smoke-check commands.
