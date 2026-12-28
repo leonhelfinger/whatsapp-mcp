@@ -9,6 +9,7 @@ import {
   getRecentMessagesFeed,
   getUnreadMessages,
   listRecentChats,
+  normalizePhoneNumber,
   searchChats,
   searchMessages,
 } from '../../db/index.js';
@@ -37,6 +38,11 @@ import {
 } from '../formatters.js';
 import { waitForMessages } from '../message-wait.js';
 import { getMessageDeliveryState, recordOutboundAudit } from '../../outbound-controls.js';
+import {
+  createOutboundDraft,
+  isOutboundConfirmationRequired,
+  summarizeOutboundDraft,
+} from '../../outbound-drafts.js';
 
 import { logger } from '../../logger.js';
 const VIEWABLE_MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document', 'sticker']);
@@ -44,8 +50,9 @@ const VIEWABLE_MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document', 'st
 function logOutboundAudit(
   accountId: string | undefined,
   tool: string,
-  status: 'sent' | 'blocked' | 'failed',
-  input: { recipientJid?: string | null; messageId?: string | null; detail?: unknown } = {}
+  status: 'sent' | 'blocked' | 'failed' | 'drafted',
+  input: { recipientJid?: string | null; messageId?: string | null; detail?: unknown } = {},
+  authLabel?: string
 ): void {
   try {
     recordOutboundAudit({
@@ -55,6 +62,7 @@ function logOutboundAudit(
       recipientJid: input.recipientJid ?? null,
       messageId: input.messageId ?? null,
       detail: input.detail === undefined ? null : String(input.detail),
+      authLabel: authLabel ?? null,
     });
   } catch (err) {
     logger.warn({ err }, '[mcp] Failed to write outbound audit entry');
@@ -519,21 +527,36 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       emoji: z
         .string()
         .describe('A single emoji to react with, or an empty string to remove the reaction'),
+      confirm: z
+        .boolean()
+        .optional()
+        .describe(
+          'Required (true) when OUTBOUND_CONFIRMATION=required; confirms the user approved this reaction'
+        ),
       account: ctx.accountParam,
     },
-    async ({ message_id, emoji, account }) => {
+    async ({ message_id, emoji, confirm, account }) => {
       let targetAcct: string | undefined;
       try {
         targetAcct = ctx.resolveAcct(account);
         if (targetAcct === 'all') {
           throw new Error('send_reaction needs a specific account, not "all".');
         }
+        if (isOutboundConfirmationRequired() && confirm !== true) {
+          return jsonToolResult({
+            status: 'confirmation_required',
+            sent: false,
+            preview: { account_id: targetAcct, message_id, emoji },
+            message:
+              'Nothing was sent. Ask the user to approve the reaction, then call send_reaction again with confirm: true.',
+          });
+        }
         const result = await sendWhatsAppReaction(message_id, emoji, targetAcct);
         logOutboundAudit(targetAcct, 'send_reaction', 'sent', {
           recipientJid: result.chatJid,
           messageId: result.reactionMessageId,
           detail: result.removed ? 'reaction removed' : result.emoji,
-        });
+        }, ctx.authLabel);
         return jsonToolResult({
           status: result.removed ? 'reaction_removed' : 'reaction_sent',
           account_id: result.accountId,
@@ -544,7 +567,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           timestamp: safeIsoDate(result.timestamp) || new Date().toISOString(),
         });
       } catch (err) {
-        logOutboundAudit(targetAcct, 'send_reaction', 'failed', { detail: err });
+        logOutboundAudit(targetAcct, 'send_reaction', 'failed', { detail: err }, ctx.authLabel);
         return errorToolResult('Failed to send WhatsApp reaction', err);
       }
     }
@@ -573,6 +596,35 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         if (targetAcct === 'all') {
           throw new Error('send_whatsapp_message needs a specific account, not "all".');
         }
+        if (isOutboundConfirmationRequired()) {
+          const resolved = normalizePhoneNumber(recipient_number, targetAcct);
+          const draft = createOutboundDraft({
+            accountId: targetAcct,
+            recipient: recipient_number,
+            recipientJid: resolved.jid,
+            kind: 'text',
+            body: text,
+            replyToMessageId: reply_to_message_id ?? null,
+            createdBy: ctx.authLabel,
+          });
+          logOutboundAudit(
+            targetAcct,
+            'send_whatsapp_message',
+            'drafted',
+            {
+              recipientJid: draft.recipient_jid,
+              detail: `confirmation required; draft ${draft.id}: ${text.slice(0, 200)}`,
+            },
+            ctx.authLabel
+          );
+          return jsonToolResult({
+            status: 'confirmation_required',
+            sent: false,
+            draft: summarizeOutboundDraft(draft),
+            next_step:
+              'Nothing was sent because OUTBOUND_CONFIRMATION=required. Show this draft to the user; after they approve, call send_outbound_draft with confirm: true (or approve it in the CRM Outbox).',
+          });
+        }
         const result = await sendWhatsAppMessage(
           recipient_number,
           text,
@@ -583,7 +635,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           recipientJid: result.recipient,
           messageId: result.messageId,
           detail: text.slice(0, 200),
-        });
+        }, ctx.authLabel);
         let profileRefreshed = false;
         try {
           profileRefreshed = Boolean(
@@ -605,7 +657,8 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       } catch (err) {
         logOutboundAudit(targetAcct, 'send_whatsapp_message',
           /opted out/i.test(err instanceof Error ? err.message : String(err)) ? 'blocked' : 'failed',
-          { detail: err }
+          { detail: err },
+          ctx.authLabel
         );
         return errorToolResult('Failed to send WhatsApp message', err);
       }
@@ -655,6 +708,40 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         if (targetAcct === 'all') {
           throw new Error('send_media needs a specific account, not "all".');
         }
+        if (isOutboundConfirmationRequired()) {
+          const resolved = normalizePhoneNumber(recipient_number, targetAcct);
+          const draft = createOutboundDraft({
+            accountId: targetAcct,
+            recipient: recipient_number,
+            recipientJid: resolved.jid,
+            kind: 'media',
+            body: caption ?? '',
+            mediaType: media_type,
+            source,
+            fileName: file_name ?? null,
+            mimetype: mimetype ?? null,
+            ptt: Boolean(ptt),
+            replyToMessageId: reply_to_message_id ?? null,
+            createdBy: ctx.authLabel,
+          });
+          logOutboundAudit(
+            targetAcct,
+            'send_media',
+            'drafted',
+            {
+              recipientJid: draft.recipient_jid,
+              detail: `confirmation required; draft ${draft.id}: [${media_type}] ${source}`,
+            },
+            ctx.authLabel
+          );
+          return jsonToolResult({
+            status: 'confirmation_required',
+            sent: false,
+            draft: summarizeOutboundDraft(draft),
+            next_step:
+              'Nothing was sent because OUTBOUND_CONFIRMATION=required. Show this draft to the user; after they approve, call send_outbound_draft with confirm: true (or approve it in the CRM Outbox).',
+          });
+        }
         const result = await sendWhatsAppMedia({
           recipientIdentifier: recipient_number,
           mediaType: media_type,
@@ -670,7 +757,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           recipientJid: result.recipient,
           messageId: result.messageId,
           detail: caption || `[${result.mediaType}] ${result.fileName}`,
-        });
+        }, ctx.authLabel);
         let profileRefreshed = false;
         try {
           profileRefreshed = Boolean(
@@ -696,7 +783,8 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       } catch (err) {
         logOutboundAudit(targetAcct, 'send_media',
           /opted out/i.test(err instanceof Error ? err.message : String(err)) ? 'blocked' : 'failed',
-          { detail: err }
+          { detail: err },
+          ctx.authLabel
         );
         return errorToolResult('Failed to send WhatsApp media', err);
       }

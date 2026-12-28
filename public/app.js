@@ -35,6 +35,10 @@ let addingAccount = false;
 let liveEventSource = null;
 let liveRefreshTimer = null;
 let toastTimer = null;
+let outboundDrafts = [];
+let outboundDraftsStatus = 'pending';
+let outboundDraftsLoading = false;
+let pendingOutboundCount = 0;
 
 let appStarted = false;
 let authRequired = true;
@@ -539,6 +543,7 @@ async function startApp() {
     await refreshMcpStatus();
     await loadProfiles(false);
   } catch {}
+  void refreshOutboundCount();
   connectLiveEvents();
 }
 
@@ -748,8 +753,14 @@ function updateNavCounts() {
     followupCount.textContent = String(n);
     followupCount.hidden = n === 0;
   }
+  const outboxCount = $('nav-outbox-count');
+  if (outboxCount) {
+    const n = pendingOutboundCount;
+    outboxCount.textContent = String(n);
+    outboxCount.hidden = n === 0;
+  }
   const mcpPill = $('mcp-pill');
-  if (mcpPill) mcpPill.textContent = 'MCP · ' + (window.__mcpToolCount || 23) + ' tools';
+  if (mcpPill) mcpPill.textContent = 'MCP · ' + (window.__mcpToolCount || 41) + ' tools';
 }
 
 async function setCategory(category) {
@@ -2177,6 +2188,7 @@ function buildViewRail(active) {
   const counts = rail.querySelectorAll('.rail-count');
   if (counts[0]) { counts[0].textContent = String(allProfiles.length); counts[0].hidden = allProfiles.length === 0; }
   if (counts[1]) { counts[1].textContent = String(getFollowupItems().length); counts[1].hidden = getFollowupItems().length === 0; }
+  if (counts[2]) { counts[2].textContent = String(pendingOutboundCount); counts[2].hidden = pendingOutboundCount === 0; }
   return rail.outerHTML;
 }
 
@@ -2189,7 +2201,7 @@ function agentsCodeBlock(status) {
 function renderAgentsView() {
   const root = $('view-root');
   if (!root) return;
-  const status = mcpStatus || { tool_count: 23, client_count: 3, endpoint: window.location.origin + '/mcp' };
+  const status = mcpStatus || { tool_count: 41, client_count: 3, endpoint: window.location.origin + '/mcp' };
   const endpoint = status.endpoint || (window.location.origin + '/mcp');
   root.innerHTML = '<div class="mcp-app">' + buildViewRail('agents') +
     '<main class="mcp-main"><header class="topbar"><div class="topbar-l"><h1>MCP &amp; AI Agents</h1>' +
@@ -2251,12 +2263,139 @@ async function refreshMcpStatus() {
   } catch {}
 }
 
+/* ------------------------- outbound approvals --------------------------- */
+
+async function refreshOutboundCount() {
+  try {
+    const res = await apiFetch('/api/outbound/drafts?status=pending&limit=1');
+    if (!res.ok) return;
+    const data = await res.json();
+    pendingOutboundCount = Number(data.pending_count) || 0;
+    updateNavCounts();
+  } catch {}
+}
+
+async function loadOutboundDrafts(status) {
+  if (status) outboundDraftsStatus = status;
+  outboundDraftsLoading = true;
+  if (activeView === 'outbox') renderOutboxView();
+  try {
+    const res = await apiFetch('/api/outbound/drafts?status=' + encodeURIComponent(outboundDraftsStatus) + '&limit=50');
+    if (!res.ok) throw new Error('Draft request failed');
+    const data = await res.json();
+    outboundDrafts = Array.isArray(data.drafts) ? data.drafts : [];
+    pendingOutboundCount = Number(data.pending_count) || 0;
+  } catch {
+    outboundDrafts = [];
+  }
+  outboundDraftsLoading = false;
+  updateNavCounts();
+  if (activeView === 'outbox') renderOutboxView();
+}
+
+function outboundStatusBadge(status) {
+  const labels = {
+    pending: 'Pending approval',
+    approved: 'Approved',
+    sent: 'Sent',
+    failed: 'Failed',
+    rejected: 'Rejected',
+    cancelled: 'Cancelled',
+    expired: 'Expired',
+  };
+  const tone = status === 'pending' || status === 'approved' ? ' refresh' : '';
+  return '<span class="badge' + tone + '">' + escapeHtml(labels[status] || status || 'Unknown') + '</span>';
+}
+
+function renderOutboxView() {
+  const root = $('view-root');
+  if (!root) return;
+  const filters = [
+    ['pending', 'Pending'],
+    ['approved', 'Approved'],
+    ['sent', 'Sent'],
+    ['failed', 'Failed'],
+    ['all', 'All'],
+  ];
+  const filterHtml = filters.map(([value, label]) => {
+    const active = outboundDraftsStatus === value;
+    return '<button class="btn-sec" type="button" data-action="outbox-status" data-status="' + value + '"' +
+      (active ? ' style="background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent-ink)"' : '') +
+      '>' + label + '</button>';
+  }).join('');
+
+  let body;
+  if (outboundDraftsLoading && !outboundDrafts.length) {
+    body = '<div class="empty-list" style="padding:60px 24px">Loading drafts…</div>';
+  } else if (!outboundDrafts.length) {
+    body = '<div class="empty-list" style="padding:60px 24px">No ' +
+      (outboundDraftsStatus === 'all' ? '' : escapeHtml(outboundDraftsStatus) + ' ') +
+      'drafts. MCP agents create them with <span class="mono">create_outbound_draft</span>; they appear here for human approval.</div>';
+  } else {
+    body = outboundDrafts.map((draft) => {
+      const id = escapeHtml(draft.draft_id);
+      const editable = ['pending', 'approved', 'failed'].includes(draft.status);
+      const recipient = draft.recipient_jid
+        ? String(draft.recipient_jid).replace(/@s\.whatsapp\.net$/, '')
+        : (draft.recipient || 'Recipient');
+      const bodyText = draft.kind === 'media' ? (draft.caption || '') : (draft.text || '');
+      const mediaLine = draft.kind === 'media'
+        ? '<div class="mono" style="font-size:11px;color:var(--muted);margin-bottom:7px">Attachment · ' +
+          escapeHtml(draft.media_type || 'media') + ' · ' + escapeHtml(draft.source || '') + '</div>'
+        : '';
+      const actions = editable
+        ? '<div class="draft-actions" style="margin-top:10px">' +
+            '<button class="btn-send" type="button" data-action="approve-outbound-draft" data-draft-id="' + id + '">' +
+              (draft.status === 'failed' ? 'Retry approval &amp; send' : 'Approve &amp; send') + '</button>' +
+            '<button class="btn-sec" type="button" data-action="save-draft-edit" data-draft-id="' + id + '">Save edit</button>' +
+            '<button class="btn-sec" type="button" data-action="reject-outbound-draft" data-draft-id="' + id + '">Reject</button>' +
+          '</div>'
+        : '';
+      const editor = editable
+        ? '<textarea data-draft-body="' + id + '" rows="3" style="width:100%;box-sizing:border-box;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);color:var(--ink);font:inherit;font-size:12.5px;line-height:1.5;padding:9px 11px;resize:vertical">' + escapeHtml(bodyText) + '</textarea>'
+        : '<div class="draft-text">' + escapeHtml(bodyText) + '</div>';
+      const errorLine = draft.error
+        ? '<div style="margin-top:8px;color:var(--amber);font-size:11.5px">' + escapeHtml(draft.error) + '</div>'
+        : '';
+      const sentLine = draft.sent_at
+        ? '<div class="mono" style="margin-top:8px;font-size:10.5px;color:var(--muted)">Sent ' +
+          escapeHtml(formatRelTime(new Date(draft.sent_at).getTime())) + ' · message ' +
+          escapeHtml(draft.sent_message_id || '') + '</div>'
+        : '';
+      return '<article class="qp-card" style="margin:0 24px 12px">' +
+        '<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:8px">' +
+          '<div style="min-width:0"><strong style="font-size:13px">' + escapeHtml(recipient) + '</strong> ' +
+            '<span class="mono" style="font-size:10.5px;color:var(--muted)">' +
+              escapeHtml(draft.account_id || 'default') +
+              (draft.created_by ? ' · by ' + escapeHtml(draft.created_by) : '') +
+            '</span></div>' +
+          '<div style="display:flex;gap:6px;align-items:center;flex:none">' + outboundStatusBadge(draft.status) +
+            '<span class="mono" style="font-size:10.5px;color:var(--faint)">' +
+              escapeHtml(formatRelTime(new Date(draft.created_at).getTime())) + '</span></div>' +
+        '</div>' + mediaLine + editor + actions + errorLine + sentLine +
+      '</article>';
+    }).join('');
+  }
+
+  root.innerHTML = '<div class="q-app">' + buildViewRail('outbox') +
+    '<section class="q-center" style="grid-column:span 2">' +
+      '<header class="q-top"><div class="q-sub"><h1>Outbound Approvals</h1>' +
+        '<span class="list-count">' + pendingOutboundCount + ' pending</span></div>' +
+        '<div class="q-sub" style="display:flex;gap:6px">' + filterHtml +
+        '<button class="btn-sec" type="button" data-action="outbox-refresh">Refresh</button></div></header>' +
+      '<div class="q-kbar"><span>MCP agents draft · humans approve</span>' +
+        '<span class="mono" style="margin-left:auto">Edits are kept as writing-style signals</span></div>' +
+      '<div style="overflow-y:auto;padding:16px 0 40px;flex:1">' + body + '</div>' +
+    '</section></div>';
+  updateNavCounts();
+}
+
 async function navigateTo(view) {
   if (view === 'search') {
     openCommandPalette();
     return;
   }
-  if (!['contacts', 'followups', 'pipeline', 'agents'].includes(view)) view = 'contacts';
+  if (!['contacts', 'followups', 'pipeline', 'agents', 'outbox'].includes(view)) view = 'contacts';
   activeView = view;
   closeCommandPalette();
   const app = $('app');
@@ -2274,6 +2413,9 @@ async function navigateTo(view) {
     else if (view === 'agents') {
       renderAgentsView();
       void refreshMcpStatus().then(() => { if (activeView === 'agents') renderAgentsView(); });
+    } else if (view === 'outbox') {
+      renderOutboxView();
+      void loadOutboundDrafts(outboundDraftsStatus);
     }
   }
   window.scrollTo(0, 0);
@@ -2290,6 +2432,89 @@ async function onViewClick(event) {
   const actionEl = event.target.closest('[data-action]');
   if (!actionEl) return;
   const action = actionEl.dataset.action;
+  if (action === 'outbox-status') {
+    await loadOutboundDrafts(actionEl.dataset.status || 'pending');
+    return;
+  }
+  if (action === 'outbox-refresh') {
+    await loadOutboundDrafts(outboundDraftsStatus);
+    await refreshOutboundCount();
+    return;
+  }
+  if (action === 'save-draft-edit') {
+    const id = actionEl.dataset.draftId;
+    const draft = outboundDrafts.find((item) => item.draft_id === id);
+    const textarea = document.querySelector('[data-draft-body="' + id + '"]');
+    if (!draft || !textarea) return;
+    const payload = draft.kind === 'media' ? { caption: textarea.value } : { text: textarea.value };
+    try {
+      const res = await apiFetch('/api/outbound/drafts/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not save the draft');
+      showToast('Draft saved');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save the draft');
+    }
+    await loadOutboundDrafts(outboundDraftsStatus);
+    return;
+  }
+  if (action === 'approve-outbound-draft') {
+    const id = actionEl.dataset.draftId;
+    const draft = outboundDrafts.find((item) => item.draft_id === id);
+    const textarea = document.querySelector('[data-draft-body="' + id + '"]');
+    if (!draft) return;
+    actionEl.disabled = true;
+    try {
+      if (textarea) {
+        const original = draft.kind === 'media' ? (draft.caption || '') : (draft.text || '');
+        if (textarea.value !== original) {
+          const payload = draft.kind === 'media' ? { caption: textarea.value } : { text: textarea.value };
+          const patchRes = await apiFetch('/api/outbound/drafts/' + encodeURIComponent(id), {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const patchData = await patchRes.json().catch(() => ({}));
+          if (!patchRes.ok) throw new Error(patchData.error || 'Could not save the edit');
+        }
+      }
+      const res = await apiFetch('/api/outbound/drafts/' + encodeURIComponent(id) + '/approve', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ send: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Send failed');
+      showToast(data.status === 'sent' ? 'Approved and sent' : 'Draft approved');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Send failed');
+    }
+    await loadOutboundDrafts(outboundDraftsStatus);
+    await refreshOutboundCount();
+    return;
+  }
+  if (action === 'reject-outbound-draft') {
+    const id = actionEl.dataset.draftId;
+    try {
+      const res = await apiFetch('/api/outbound/drafts/' + encodeURIComponent(id) + '/reject', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ reason: 'Rejected in CRM' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not reject the draft');
+      showToast('Draft rejected');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not reject the draft');
+    }
+    await loadOutboundDrafts(outboundDraftsStatus);
+    await refreshOutboundCount();
+    return;
+  }
   if (action === 'select-followup' || action === 'review-draft') {
     const jid = actionEl.dataset.jid || (actionEl.closest('.q-row') && actionEl.closest('.q-row').dataset.jid);
     const account = actionEl.dataset.account || (actionEl.closest('.q-row') && actionEl.closest('.q-row').dataset.account) || 'default';
@@ -2751,6 +2976,11 @@ function connectLiveEvents() {
 
   liveEventSource.addEventListener('account_updated', () => {
     void loadAccounts();
+  });
+
+  liveEventSource.addEventListener('draft_updated', () => {
+    void refreshOutboundCount();
+    if (activeView === 'outbox') void loadOutboundDrafts(outboundDraftsStatus);
   });
 }
 

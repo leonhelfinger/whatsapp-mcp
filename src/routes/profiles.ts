@@ -130,10 +130,12 @@ export function registerProfileRoutes(app: express.Express): void {
     const onMessage = (payload: unknown) => sendEvent('message', payload);
     const onProfileUpdated = (payload: unknown) => sendEvent('profile_updated', payload);
     const onAccountUpdated = (payload: unknown) => sendEvent('account_updated', payload);
+    const onDraftUpdated = (payload: unknown) => sendEvent('draft_updated', payload);
 
     profileEvents.on('message', onMessage);
     profileEvents.on('profile_updated', onProfileUpdated);
     profileEvents.on('account_updated', onAccountUpdated);
+    profileEvents.on('draft_updated', onDraftUpdated);
 
     const keepalive = setInterval(() => {
       res.write(': keepalive\n\n');
@@ -144,6 +146,7 @@ export function registerProfileRoutes(app: express.Express): void {
       profileEvents.off('message', onMessage);
       profileEvents.off('profile_updated', onProfileUpdated);
       profileEvents.off('account_updated', onAccountUpdated);
+      profileEvents.off('draft_updated', onDraftUpdated);
     });
   });
 

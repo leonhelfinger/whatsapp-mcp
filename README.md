@@ -10,7 +10,7 @@
 
 A self-hosted WhatsApp MCP server with a contact intelligence CRM. It runs on Node.js 20+, TypeScript, Express, Baileys and SQLite, and exists for two reasons: generic LLM replies sound like a stranger, and single-socket WhatsApp bridges stop working once you add a second number.
 
-The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 35 MCP tools.
+The server combines multi-account WhatsApp access with per-contact writing profiles, local message history, on-demand media and message reactions, all exposed as 41 MCP tools.
 
 ![Contact Intelligence CRM showing a contact profile, writing style metrics and a six-month activity chart](docs/assets/profiles-crm.webp)
 
@@ -21,7 +21,7 @@ The server combines multi-account WhatsApp access with per-contact writing profi
 ```mermaid
 flowchart LR
   C[MCP client] -->|Streamable HTTP or SSE| S[Express server]
-  S --> T[35 MCP tools]
+  S --> T[41 MCP tools]
   S --> UI["CRM UI /profiles"]
   T --> P[Profile engine]
   T --> W[Baileys sockets]
@@ -137,6 +137,10 @@ All linked numbers share the same `/mcp` URL (or `/sse` for legacy clients); the
 
 Set `API_KEY` before exposing the server to protect `/mcp`, `/sse`, `/messages` and API clients. It is accepted as a Bearer token, `X-API-Key` header, or `?api_key=` parameter. For the browser CRM, set a dedicated `CRM_PASSWORD`: `/api/*`, `/media/*` and `/qr` accept a valid `wa_crm_session` cookie, while `/api/*` (except `/api/auth/*`) and `/media/*` return `401` and `/qr` redirects to `/profiles?next=/qr` without one. If `CRM_PASSWORD` is empty, `API_KEY` is the browser login fallback. Leaving both empty opens the first-run setup screen at `/profiles`, where you create the password in the browser (stored hashed in SQLite); the server logs a warning when `PUBLIC_URL` is non-localhost.
 
+For several clients, use **scoped API keys** instead of one shared admin key: `API_KEYS=reader:read:TOKEN;assistant:read,draft,send:TOKEN;operator:admin:TOKEN` (format `label:scopes:token`, separated by `;`). Scopes are hierarchical (`read` < `draft` < `send` < `admin`) and are enforced per MCP tool and per REST method; every outbound audit row records the key label. When `API_KEYS` is set, also set `CRM_PASSWORD` so the browser CRM can log in. See [`docs/ACCESS_CONTROL.md`](docs/ACCESS_CONTROL.md) for the full scope matrix, examples and rotation notes.
+
+Outbound sends can require human approval: set `OUTBOUND_CONFIRMATION=required` and `send_whatsapp_message` / `send_media` return a pending draft instead of sending. Agents can always use `create_outbound_draft` and send with `send_outbound_draft` (`confirm: true`). The CRM's **Outbound approvals** view lets a human edit, approve-and-send or reject drafts; edits are kept as writing-style signals for `get_writing_brief`. See [`docs/DRAFTS.md`](docs/DRAFTS.md).
+
 ### Multiple numbers, one URL
 
 ![WhatsApp Accounts dialog showing the shared MCP URL, Connected, Connecting, Scan QR Code and Disconnected states and a local QR pairing view](docs/assets/multi-account.webp)
@@ -159,12 +163,12 @@ Start with these:
 | `get_unread_messages` | Unread incoming messages plus compact contact profiles |
 | `view_media` | The actual attachment: image and audio content blocks, full text documents, complete video/PDF resources |
 | `send_reaction` | Add an emoji reaction, or clear yours with an empty emoji |
-| `send_whatsapp_message` | Send text to a contact, group or JID after fetching the writing brief; a successful reply auto-refreshes that chat's baseline and clears its pending AI refresh |
+| `send_whatsapp_message` | Send text to a contact, group or JID after fetching the writing brief; a successful reply auto-refreshes that chat's baseline and clears its pending AI refresh. With `OUTBOUND_CONFIRMATION=required`, creates a pending draft instead of sending |
 | `send_media` | Send an image, video, audio or document from a local path or http(s) URL, optionally quoted or as a voice note; a successful reply also auto-refreshes that chat |
 | `wait_for_messages` | Long-poll for the next incoming message with a resumable cursor instead of repeatedly calling the history feed |
 
 <details>
-<summary>Full MCP tool reference (35 tools)</summary>
+<summary>Full MCP tool reference (41 tools)</summary>
 
 **Accounts and sync**
 
@@ -203,6 +207,17 @@ Start with these:
 | `set_outbound_opt_out` | Block or unblock outbound messages to a contact or JID |
 | `list_outbound_opt_outs` | List contacts blocked by the do-not-contact control |
 | `list_outbound_audit` | Recent outbound action audit trail with result and message ID |
+
+**Drafting and confirmation**
+
+| Tool | Purpose |
+| :--- | :--- |
+| `create_outbound_draft` | Create a text or media draft without sending; resolves the recipient and returns a preview + next step |
+| `get_outbound_draft` | Read one draft, its status and edit state |
+| `list_outbound_drafts` | List drafts (`pending` by default, or `all`) |
+| `update_outbound_draft` | Edit a pending draft's text/caption/recipient while keeping the original |
+| `cancel_outbound_draft` | Cancel a pending draft |
+| `send_outbound_draft` | Preview without `confirm: true`; sends an approved draft with `confirm: true` (optionally with edited text/caption) |
 
 **Conversation recall and memory**
 
@@ -282,6 +297,9 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 | `PUBLIC_URL` | `http://localhost:8080` | Base URL used in generated media links and SSE callbacks; an `https://` value also marks the session cookie `Secure` |
 | `CORS_ORIGIN` | empty | Comma-separated browser origins. Empty means same-origin only; `*` allows any origin |
 | `API_KEY` | empty | Bearer / `X-API-Key` / `?api_key=` secret for `/mcp`, `/sse`, `/messages` and API clients; also the browser login fallback when `CRM_PASSWORD` is empty |
+| `API_KEYS` | empty | Per-client scoped keys: `label:scopes:token;...` where scopes are `read`, `draft`, `send`, `admin` (hierarchical). The legacy `API_KEY` remains an admin key. See `docs/ACCESS_CONTROL.md` |
+| `OUTBOUND_CONFIRMATION` | `off` | `required` turns direct `send_whatsapp_message`/`send_media` calls into drafts and requires confirmation before sending |
+| `OUTBOUND_DRAFT_TTL_MS` | `86400000` | Lifetime of a pending outbound draft in milliseconds (minimum 60000; default 24 hours) |
 | `CRM_PASSWORD` | empty | Dedicated password for the `/profiles` browser Auth Wall. When empty, `API_KEY` is the fallback; if both are empty, the first visit to `/profiles` offers first-run password setup (stored as a scrypt hash in SQLite) |
 | `CRM_SESSION_TTL_MS` | `604800000` | Lifetime of the signed `wa_crm_session` cookie in milliseconds (7 days by default) |
 | `STORAGE_DIR` | `./data` | SQLite database, WhatsApp auth state and downloaded media |
@@ -310,6 +328,7 @@ See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) for the exact log signa
 
 See [`docs/MONITORING.md`](docs/MONITORING.md) for health diagnostics, warning fields and WhatsApp alert delivery.
 See [`docs/BACKUPS.md`](docs/BACKUPS.md) for backup/restore commands, the smoke test and the external uptime probe.
+See [`docs/ACCESS_CONTROL.md`](docs/ACCESS_CONTROL.md) for scoped API keys and [`docs/DRAFTS.md`](docs/DRAFTS.md) for the draft-and-confirm workflow.
 
 ## Testing
 
@@ -317,7 +336,7 @@ See [`docs/BACKUPS.md`](docs/BACKUPS.md) for backup/restore commands, the smoke 
 npm run typecheck && npm run build && npm test
 ```
 
-Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting and HTTP hardening. CI runs the same commands on Node 20 and 22.
+Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, backups/restore and the uptime probe logic. CI runs the same commands on Node 20 and 22.
 
 ## Disclaimer
 

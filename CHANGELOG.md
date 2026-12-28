@@ -12,11 +12,22 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 - `npm run smoke` post-deploy check covering `/health`, `/profiles`, and an MCP client session with `tools/list` plus required tools.
 - GitHub-hosted `Uptime probe` workflow (every 15 minutes) that opens or updates an alert issue when the public `/health` endpoint fails and comments/closes it after recovery.
 - `docs/BACKUPS.md` covering backups, restore, the smoke test and the external probe.
+- Scoped per-client API keys via `API_KEYS` (`label:scopes:token`): hierarchical `read` < `draft` < `send` < `admin` scopes enforced per MCP tool and per REST method, session-to-key binding, admin-only QR/CRM mutations, and `auth_label` attribution on outbound audit rows. The legacy `API_KEY` still works as an admin key. See `docs/ACCESS_CONTROL.md`.
+- Draft-and-confirm outbound sending: `create_outbound_draft`, `get_outbound_draft`, `list_outbound_drafts`, `update_outbound_draft`, `cancel_outbound_draft` and `send_outbound_draft` MCP tools; optional `OUTBOUND_CONFIRMATION=required` turns direct sends into drafts; draft expiry (`OUTBOUND_DRAFT_TTL_MS`), approval/rejection and failure states.
+- CRM **Outbound approvals** view with pending badge, inline editing, approve-and-send, reject and live SSE updates, backed by `/api/outbound/drafts` routes (read keys can list; admin/browser sessions can mutate).
+- Human edits to drafts are stored as `draft_edits` when the edited version is sent and exposed as `recent_human_edits` in `get_writing_brief` as few-shot style signals.
+- `docs/ACCESS_CONTROL.md` and `docs/DRAFTS.md`.
 
 ### Fixed
 
 - Add `link-preview-js` 4.0.4 (Baileys 7.3's optional peer) so URL previews stop failing with `Cannot find package 'link-preview-js'`.
 - Auto-deploy now stops the service before `npm ci` and the watchdog skips while that deploy lock is held, avoiding restart loops during dependency installs.
+- The uptime probe now opens/updates its alert issue on failure and closes it after recovery (GitHub Actions had been implicitly adding `success()` to the step conditions, so the issue steps were skipped).
+
+### Changed
+
+- MCP tool count is now 41 (35 + 6 draft tools); server instructions explain confirmation mode, drafts and scoped-key permission errors.
+- `outbound_audit` gained an `auth_label` column (auto-migrated) and `drafted` audit status.
 
 ## [2.0.0] - 2026-12-28
 

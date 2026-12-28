@@ -8,6 +8,7 @@ import {
   resolveAndGetProfile,
   upsertProfileSmartMerge,
 } from '../../profiles/index.js';
+import { listDraftEdits } from '../../outbound-drafts.js';
 import {
   errorToolResult,
   formatMessageForMcp,
@@ -255,7 +256,7 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
 
   server.tool(
     'get_writing_brief',
-    'All-in-one drafting brief for writing naturally to a contact or group. Returns full profile, pinned notes, writing guidelines, real sample replies, style metrics, and recent messages.',
+    'All-in-one drafting brief for writing naturally to a contact or group. Returns full profile, pinned notes, writing guidelines, real sample replies, style metrics, recent messages, and recent human edits to outbound drafts as few-shot style signals.',
     {
       identifier: z.string().describe('Contact name, group title, phone number, or WhatsApp JID'),
       recent_limit: z
@@ -283,6 +284,9 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
           profile?.account_id || concreteAcct
         );
         const reactionSummaries = getReactionSummaries(messages);
+        const targetAccountId = profile?.account_id || chat?.account_id || 'default';
+        const targetJid = profile?.jid || chat?.jid || null;
+        const draftEdits = targetJid ? listDraftEdits(targetAccountId, targetJid, 5) : [];
 
         return jsonToolResult({
           target: {
@@ -303,6 +307,15 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
           recent_messages: messages.map((m) =>
             formatMessageForMcp(m, profile?.display_name || chat?.name, reactionSummaries)
           ),
+          recent_human_edits: draftEdits.map((edit) => ({
+            original_draft: edit.original_text,
+            sent_version: edit.final_text,
+            edited_at: new Date(edit.created_at).toISOString(),
+          })),
+          recent_human_edits_note:
+            draftEdits.length > 0
+              ? 'These are edits the human made to agent drafts before sending. Match the direction of those changes without copying the content.'
+              : undefined,
         });
       } catch (err) {
         return errorToolResult('Error building writing brief', err);

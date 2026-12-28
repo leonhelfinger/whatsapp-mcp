@@ -9,6 +9,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import {
   getApiKey,
   getCorsOrigin,
+  getCrmPassword,
   getHost,
   getInboundSilenceAlertHours,
   getMcpSessionTtlMs,
@@ -19,14 +20,19 @@ import {
   isLocalPublicUrl,
   resolvePaths,
 } from './config.js';
+import {
+  OPEN_AUTH,
+  getConfiguredApiKeys,
+  type AuthContext,
+} from './api-keys.js';
 import { logger } from './logger.js';
 import { createWhatsAppMcpServer } from './mcp/index.js';
 import { sweepIdleSessions } from './mcp/session-expiry.js';
 import {
-  createApiKeyMiddleware,
   createCrmAccessMiddleware,
-  isAuthorizedRequest,
-  isCrmRequestAuthenticated,
+  createScopedAuthMiddleware,
+  resolveCrmAuth,
+  resolveRequestAuth,
 } from './middleware/auth.js';
 import { isCrmAuthRequired } from './middleware/crm-credentials.js';
 import { createRateLimiter } from './middleware/rate-limit.js';
@@ -36,6 +42,7 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerProfileRoutes } from './routes/profiles.js';
 import { registerQrRoute } from './routes/qr.js';
 import { registerInsightRoutes } from './routes/insights.js';
+import { registerOutboundDraftRoutes } from './routes/outbound-drafts.js';
 import { APP_VERSION } from './version.js';
 import { getHealthDiagnostics } from './health.js';
 import {
@@ -47,6 +54,7 @@ import {
 interface ActiveSSESession {
   transport: SSEServerTransport;
   server: ReturnType<typeof createWhatsAppMcpServer>;
+  auth: AuthContext;
 }
 
 /** Content hash appended to non-fingerprinted CRM assets so a deploy busts browser/CDN caches. */
@@ -72,6 +80,18 @@ interface ActiveStreamableSession {
   transport: StreamableHTTPServerTransport;
   server: ReturnType<typeof createWhatsAppMcpServer>;
   lastActivityAt: number;
+  auth: AuthContext;
+}
+
+class SessionAuthMismatchError extends Error {
+  constructor() {
+    super('This MCP session was opened with a different API key.');
+    this.name = 'SessionAuthMismatchError';
+  }
+}
+
+function authFromResponse(res: express.Response): AuthContext {
+  return (res.locals.auth as AuthContext | undefined) ?? OPEN_AUTH;
 }
 
 class AbsoluteSSEServerTransport extends SSEServerTransport {
@@ -119,12 +139,21 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   const app = express();
   app.disable('x-powered-by');
   const apiKey = getApiKey();
-  const authMiddleware = createApiKeyMiddleware(apiKey);
+  const authMiddleware = createScopedAuthMiddleware();
 
   if (!isCrmAuthRequired() && !isLocalPublicUrl()) {
     logger.warn(
       { public_url: getPublicUrl() },
       '[auth] SECURITY WARNING: PUBLIC_URL is not localhost but neither CRM_PASSWORD nor API_KEY is set. The browser CRM, API, and media are unprotected.'
+    );
+  }
+  if (
+    getConfiguredApiKeys().some((key) => key.source === 'env') &&
+    !getCrmPassword() &&
+    !apiKey
+  ) {
+    logger.warn(
+      '[auth] API_KEYS is set without CRM_PASSWORD or API_KEY. MCP/API access uses scoped keys, but browser login at /profiles is disabled until CRM_PASSWORD is set.'
     );
   }
 
@@ -180,12 +209,16 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   sessionSweepTimer.unref?.();
 
   const getOrCreateStreamableSession = async (
-    req: express.Request
+    req: express.Request,
+    auth: AuthContext
   ): Promise<ActiveStreamableSession> => {
     const sessionId =
       (req.headers['mcp-session-id'] as string) || (req.query.sessionId as string);
     if (sessionId && streamableSessions.has(sessionId)) {
       const existing = streamableSessions.get(sessionId)!;
+      if (existing.auth.label !== auth.label) {
+        throw new SessionAuthMismatchError();
+      }
       existing.lastActivityAt = Date.now();
       return existing;
     }
@@ -194,7 +227,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: true,
     });
-    const server = createWhatsAppMcpServer();
+    const server = createWhatsAppMcpServer({ auth });
 
     transport.onclose = () => {
       if (transport.sessionId) {
@@ -203,10 +236,11 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
     };
 
     await server.connect(transport);
-    return { transport, server, lastActivityAt: Date.now() };
+    return { transport, server, lastActivityAt: Date.now(), auth };
   };
 
   const handleStreamable = async (req: express.Request, res: express.Response) => {
+    const auth = authFromResponse(res);
     try {
       const sessionId =
         (req.headers['mcp-session-id'] as string) || (req.query.sessionId as string);
@@ -214,6 +248,10 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       if (req.method === 'DELETE') {
         if (sessionId && streamableSessions.has(sessionId)) {
           const session = streamableSessions.get(sessionId)!;
+          if (session.auth.label !== auth.label) {
+            res.status(403).json({ error: new SessionAuthMismatchError().message });
+            return;
+          }
           try {
             await session.transport.handleRequest(req, res);
           } finally {
@@ -223,6 +261,10 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
         }
         if (sessionId && sseSessions.has(sessionId)) {
           const sseSession = sseSessions.get(sessionId)!;
+          if (sseSession.auth.label !== auth.label) {
+            res.status(403).json({ error: new SessionAuthMismatchError().message });
+            return;
+          }
           try {
             await sseSession.transport.close();
           } finally {
@@ -235,7 +277,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
         return;
       }
 
-      const session = await getOrCreateStreamableSession(req);
+      const session = await getOrCreateStreamableSession(req, auth);
 
       if (req.method === 'POST') {
         req.headers.accept = 'application/json, text/event-stream';
@@ -255,6 +297,12 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
         streamableSessions.set(session.transport.sessionId, session);
       }
     } catch (err: unknown) {
+      if (err instanceof SessionAuthMismatchError) {
+        if (!res.headersSent) {
+          res.status(403).json({ error: err.message });
+        }
+        return;
+      }
       logger.error({ err }, '[mcp-http] Error handling request');
       if (!res.headersSent) {
         res.status(500).json({
@@ -265,6 +313,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   };
 
   const handleSseConnection = async (req: express.Request, res: express.Response) => {
+    const auth = authFromResponse(res);
     const forwardedProto = req.headers['x-forwarded-proto'];
     const forwardedHost = req.headers['x-forwarded-host'];
     const baseUrl =
@@ -277,8 +326,8 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
     logger.info('[mcp-sse] New SSE stream');
 
     const transport = new AbsoluteSSEServerTransport('/messages', res, baseUrl);
-    const server = createWhatsAppMcpServer();
-    sseSessions.set(transport.sessionId, { transport, server });
+    const server = createWhatsAppMcpServer({ auth });
+    sseSessions.set(transport.sessionId, { transport, server, auth });
 
     res.on('close', () => {
       sseSessions.delete(transport.sessionId);
@@ -295,7 +344,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   // Public health endpoint (detailed telemetry only when unguarded or authorized)
   app.get(['/health', '/status'], (req, res) => {
     const accounts = listWhatsAppAccountStatuses();
-    if (!isAuthorizedRequest(req, apiKey)) {
+    if (!resolveRequestAuth(req, apiKey)) {
       res.json({
         status: 'online',
         service: 'whatsapp-mcp',
@@ -370,7 +419,13 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
 
   // Unauthenticated browser requests to /qr go back to the CRM Auth Wall.
   app.use('/qr', (req, res, next) => {
-    if (!isCrmAuthRequired() || isCrmRequestAuthenticated(req, apiKey)) {
+    if (!isCrmAuthRequired()) {
+      next();
+      return;
+    }
+    const auth = resolveCrmAuth(req, apiKey, 'admin');
+    if (auth) {
+      res.locals.auth = auth;
       next();
       return;
     }
@@ -417,6 +472,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   registerAccountRoutes(app, { getCurrentQr: options.getCurrentQr });
   registerProfileRoutes(app);
   registerInsightRoutes(app);
+  registerOutboundDraftRoutes(app);
 
   app.get('/', (req, res) => {
     if (req.headers['mcp-session-id']) {
@@ -441,8 +497,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       return;
     }
 
-    const authorized = isAuthorizedRequest(req, apiKey);
-    if (!authorized) {
+    if (!resolveRequestAuth(req, apiKey)) {
       res.json({
         status: 'online',
         service: 'whatsapp-mcp',
@@ -512,6 +567,10 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
     const session = sseSessions.get(sessionId);
     if (!session) {
       res.status(404).json({ error: 'Session not found or expired' });
+      return;
+    }
+    if (session.auth.label !== authFromResponse(res).label) {
+      res.status(403).json({ error: new SessionAuthMismatchError().message });
       return;
     }
 

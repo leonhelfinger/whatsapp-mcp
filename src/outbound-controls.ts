@@ -1,6 +1,12 @@
 import { getDatabase } from './db/index.js';
 
-export type OutboundAuditStatus = 'sent' | 'blocked' | 'failed';
+export type OutboundAuditStatus =
+  | 'sent'
+  | 'blocked'
+  | 'failed'
+  | 'drafted'
+  | 'queued'
+  | 'deferred';
 export type MessageDeliveryState = 'unknown' | 'sent' | 'delivered' | 'read' | 'failed';
 
 export interface OutboundAuditEntry {
@@ -12,6 +18,7 @@ export interface OutboundAuditEntry {
   recipient_jid: string | null;
   message_id: string | null;
   detail: string | null;
+  auth_label: string | null;
 }
 
 export interface OutboundAuditInput {
@@ -21,6 +28,7 @@ export interface OutboundAuditInput {
   recipientJid?: string | null;
   messageId?: string | null;
   detail?: string | null;
+  authLabel?: string | null;
 }
 
 /** Append an outbound action to the local audit trail. */
@@ -28,8 +36,8 @@ export function recordOutboundAudit(input: OutboundAuditInput): void {
   getDatabase()
     .prepare(
       `INSERT INTO outbound_audit
-       (created_at, account_id, tool, status, recipient_jid, message_id, detail)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+       (created_at, account_id, tool, status, recipient_jid, message_id, detail, auth_label)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       Date.now(),
@@ -38,7 +46,8 @@ export function recordOutboundAudit(input: OutboundAuditInput): void {
       input.status,
       input.recipientJid ?? null,
       input.messageId ?? null,
-      input.detail ? input.detail.slice(0, 1000) : null
+      input.detail ? input.detail.slice(0, 1000) : null,
+      input.authLabel ?? null
     );
 }
 
