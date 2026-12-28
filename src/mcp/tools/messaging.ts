@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import fs from 'node:fs';
 import { z } from 'zod';
 import {
+  findChat,
   getAllChatHistories,
   getChatHistory,
   getMessageById,
@@ -30,6 +31,7 @@ import {
   safeIsoDate,
   type McpToolContext,
 } from '../formatters.js';
+import { waitForMessages } from '../message-wait.js';
 
 import { logger } from '../../logger.js';
 const VIEWABLE_MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document', 'sticker']);
@@ -188,6 +190,91 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         });
       } catch (err) {
         return errorToolResult('Error retrieving recent messages feed', err);
+      }
+    }
+  );
+
+  server.tool(
+    'wait_for_messages',
+    'Long-polls for new WhatsApp messages for up to 55 seconds. Incoming messages only by default. Pass the returned cursor to the next call so messages arriving between calls are not missed.',
+    {
+      timeout_seconds: z
+        .number()
+        .int()
+        .min(1)
+        .max(55)
+        .optional()
+        .default(25)
+        .describe('How long to wait for a new message in seconds (default: 25, max: 55)'),
+      cursor: z
+        .string()
+        .optional()
+        .describe('Opaque cursor returned by the previous wait_for_messages call'),
+      chat: z
+        .string()
+        .optional()
+        .describe('Restrict to a contact name, group title, phone number, or exact chat JID'),
+      include_from_me: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe('Also match outgoing messages (default: false, incoming only)'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .default(20)
+        .describe('Maximum messages to return (default: 20)'),
+      account: ctx.accountParam,
+    },
+    async ({ timeout_seconds, cursor, chat, include_from_me, limit, account }) => {
+      try {
+        const acctId = ctx.resolveAcct(account);
+        let chatJid: string | undefined;
+        if (chat) {
+          const matched = findChat(chat, acctId);
+          if (!matched) {
+            throw new Error(`Could not resolve chat "${chat}" to a known WhatsApp conversation.`);
+          }
+          chatJid = matched.jid;
+        }
+
+        const result = await waitForMessages({
+          accountId: acctId,
+          chatJid,
+          includeFromMe: include_from_me,
+          cursor,
+          timeoutMs: timeout_seconds * 1000,
+          limit,
+        });
+
+        const chatNames = new Map(
+          listRecentChats(200, acctId).map((entry) => [
+            `${entry.account_id || 'default'}:${entry.jid}`,
+            entry.name,
+          ])
+        );
+        const reactionSummaries = getReactionSummaries(result.messages);
+        return jsonToolResult({
+          timed_out: result.timed_out,
+          waited_ms: result.waited_ms,
+          cursor: result.cursor,
+          count: result.messages.length,
+          messages: result.messages.map((message) =>
+            formatMessageForMcp(
+              message,
+              chatNames.get(`${message.account_id || 'default'}:${message.chat_jid}`) ?? null,
+              reactionSummaries
+            )
+          ),
+          note: result.timed_out
+            ? 'No matching message arrived before the timeout. Call again with the returned cursor.'
+            : undefined,
+        });
+      } catch (err) {
+        return errorToolResult('Error waiting for messages', err);
       }
     }
   );

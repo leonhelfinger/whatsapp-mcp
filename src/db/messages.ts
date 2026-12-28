@@ -478,6 +478,61 @@ export function getRecentMessagesFeed(
   }));
 }
 
+export interface MessageCursor {
+  timestamp: number;
+  id: string;
+}
+
+export interface MessagesAfterCursorFilter {
+  chatJid?: string;
+  fromMe?: boolean;
+}
+
+/**
+ * Read messages strictly after a stable (timestamp, id) cursor.
+ * Used by wait_for_messages to return backlog before starting a long poll.
+ */
+export function getMessagesAfterCursor(
+  cursor: MessageCursor,
+  limit: number = 20,
+  accountId?: string,
+  filters: MessagesAfterCursorFilter = {}
+): (ChatMessage & { chat_name: string | null; is_group: boolean })[] {
+  const db = getDatabase();
+  const clauses = ['(m.timestamp > ? OR (m.timestamp = ? AND m.id > ?))'];
+  const params: Array<string | number> = [cursor.timestamp, cursor.timestamp, cursor.id];
+
+  if (accountId && accountId !== 'all') {
+    clauses.push('m.account_id = ?');
+    params.push(accountId);
+  }
+  if (filters.chatJid) {
+    clauses.push('m.chat_jid = ?');
+    params.push(filters.chatJid);
+  }
+  if (filters.fromMe !== undefined) {
+    clauses.push('m.from_me = ?');
+    params.push(filters.fromMe ? 1 : 0);
+  }
+  params.push(limit);
+
+  const rows = db
+    .prepare(`
+      SELECT
+        m.*,
+        c.name as chat_name,
+        CASE WHEN m.chat_jid LIKE '%@g.us' THEN 1 ELSE 0 END as is_group
+      FROM messages m
+      LEFT JOIN chats c ON m.chat_jid = c.jid AND m.account_id = c.account_id
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY m.timestamp ASC, m.id ASC
+      LIMIT ?
+    `)
+    .all(...params) as FeedMessageRow[];
+
+  return rows.map((row) => ({ ...row, is_group: Boolean(row.is_group) }));
+}
+
 export function getAllChatHistories(
   limitPerChat: number = 5,
   onlyActive: boolean = true,
