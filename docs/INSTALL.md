@@ -99,7 +99,7 @@ Tagged releases publish multi-arch images (`linux/amd64`, `linux/arm64`):
 
 ```bash
 docker pull ghcr.io/leonhelfinger/whatsapp-mcp:latest
-WHATSAPP_MCP_VERSION=2.0.0 docker compose up -d --no-build
+WHATSAPP_MCP_VERSION=2.1.0 docker compose up -d --no-build
 ```
 
 Pin a release tag (or digest) for production. See

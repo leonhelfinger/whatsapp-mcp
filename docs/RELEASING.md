@@ -42,8 +42,8 @@ publishes BuildKit SBOM and provenance attestations.
 ## Pulling the image
 
 ```bash
-WHATSAPP_MCP_VERSION=2.0.0 docker compose pull
-WHATSAPP_MCP_VERSION=2.0.0 docker compose up -d --no-build
+WHATSAPP_MCP_VERSION=2.1.0 docker compose pull
+WHATSAPP_MCP_VERSION=2.1.0 docker compose up -d --no-build
 ```
 
 For a digest-pinned deployment:

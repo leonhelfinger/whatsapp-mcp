@@ -60,8 +60,8 @@ Tagged releases publish multi-arch images (`linux/amd64`, `linux/arm64`) to
 GitHub Container Registry. Pin a release for production:
 
 ```bash
-docker pull ghcr.io/leonhelfinger/whatsapp-mcp:2.0.0
-WHATSAPP_MCP_VERSION=2.0.0 docker compose up -d --no-build
+docker pull ghcr.io/leonhelfinger/whatsapp-mcp:2.1.0
+WHATSAPP_MCP_VERSION=2.1.0 docker compose up -d --no-build
 ```
 
 See [Releases](https://github.com/leonhelfinger/whatsapp-mcp/releases) for the
