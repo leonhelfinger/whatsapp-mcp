@@ -1,6 +1,7 @@
 # WhatsApp MCP
 
 [![CI](https://github.com/leonhelfinger/whatsapp-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/leonhelfinger/whatsapp-mcp/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/leonhelfinger/whatsapp-mcp/actions/workflows/codeql.yml/badge.svg)](https://github.com/leonhelfinger/whatsapp-mcp/actions/workflows/codeql.yml)
 [![Latest release](https://img.shields.io/github/v/release/leonhelfinger/whatsapp-mcp?sort=semver)](https://github.com/leonhelfinger/whatsapp-mcp/releases/latest)
 [![GHCR container](https://img.shields.io/badge/GHCR-whatsapp--mcp-2496ED?logo=github)](https://github.com/leonhelfinger/whatsapp-mcp/pkgs/container/whatsapp-mcp)
 [![Node.js 20+](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)](package.json)
@@ -44,6 +45,14 @@ An agent calls `get_writing_brief` before drafting. The tool returns style metri
 ![MCP trace showing get_writing_brief, get_chat_history, a style-matched draft and send_whatsapp_message](docs/assets/mcp-workflow.webp)
 
 ## Quick start
+
+### One-command install
+
+```bash
+node scripts/install.mjs
+```
+
+From a checkout, the installer uses Docker Compose when available (otherwise Node.js), creates `.env` with fresh scoped API keys and a `CRM_PASSWORD`, prepares the data directory, starts the service, waits for `/health` and runs the smoke test. Use `--compose`, `--node`, `--no-start`, `--port` or `--dir` as needed. Details and manual paths: [`docs/INSTALL.md`](docs/INSTALL.md).
 
 ### Prebuilt container image
 
@@ -89,6 +98,14 @@ For UI or API work without opening WhatsApp sockets:
 ```bash
 SKIP_WHATSAPP_INIT=true npm run dev
 ```
+
+### Read-only demo
+
+```bash
+npm run demo
+```
+
+Builds the project, seeds a realistic demo workspace into `./data/demo` and serves `http://localhost:8080/profiles` read-only: MCP tools are limited to the read scope, REST mutations return `403`, and WhatsApp sockets, outbox/webhook/automation workers and alert senders stay off. `DEMO_RESET=true npm run demo` re-seeds. See [`docs/DEMO_MODE.md`](docs/DEMO_MODE.md).
 
 See [`docs/RELEASING.md`](docs/RELEASING.md) for the release process and
 [`CHANGELOG.md`](CHANGELOG.md) for version history.
@@ -404,6 +421,8 @@ All runtime settings come from environment variables. Defaults match `.env.examp
 | `INBOUND_SILENCE_ALERT_HOURS` | `24` | Warn after this many hours with no inbound message; `0` disables |
 | `STATIC_SITE_DIR` | empty | Optional directory to serve at `/`; disabled when unset |
 | `SKIP_WHATSAPP_INIT` | `false` | Skip WhatsApp socket connections for UI/API development |
+| `DEMO_MODE` | `false` | Read-only seeded showcase mode; implies `SKIP_WHATSAPP_INIT`, limits MCP to read scope and blocks REST mutations. `npm run demo` sets it for you |
+| `DEMO_SEED_FORCE` | `false` | Wipe and re-seed the demo workspace on startup (only use with a dedicated demo storage directory) |
 | `INSTALL_FFMPEG` | `false` | Docker build arg only. `true` installs ffmpeg for `view_media` audio → MP3 |
 
 ## Troubleshooting
@@ -423,14 +442,25 @@ See [`docs/EVENTS.md`](docs/EVENTS.md) for the event reference, MCP push subscri
 See [`docs/TASKS.md`](docs/TASKS.md) for thread-level tasks and [`docs/ANALYTICS.md`](docs/ANALYTICS.md) for metrics and health snapshots.
 See [`docs/AUTOMATIONS.md`](docs/AUTOMATIONS.md) for event-driven automation rules and their safety boundaries.
 See [`docs/SEMANTIC_MEMORY.md`](docs/SEMANTIC_MEMORY.md) for embedding providers, indexing, search and privacy notes.
+See [`docs/INSTALL.md`](docs/INSTALL.md) for the one-command installer and manual install paths, and [`docs/DEMO_MODE.md`](docs/DEMO_MODE.md) for the read-only demo showcase.
 
 ## Testing
 
 ```bash
 npm run typecheck && npm run build && npm test
+npm run test:coverage   # Node built-in coverage report (same suite)
 ```
 
-Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, thread tasks, analytics/health snapshots, automation rules, semantic embeddings/search, event bridge/webhook signing and retries, MCP push subscriptions (including Streamable HTTP), backups/restore and the uptime probe logic. CI runs the same commands on Node 20 and 22.
+Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, thread tasks, analytics/health snapshots, automation rules, semantic embeddings/search, event bridge/webhook signing and retries, MCP push subscriptions (including Streamable HTTP), install-wizard env generation, demo-mode seeding/read-only guards, backups/restore and the uptime probe logic.
+
+CI runs the suite on **Node 20 and 22**, plus:
+
+- a **coverage** job (`npm run test:coverage`) that writes a summary to the workflow run and uploads `coverage.txt` as an artifact;
+- a **Docker Compose smoke test** that builds the image, starts the stack with `SKIP_WHATSAPP_INIT=true`, waits for `/health` and runs `scripts/smoke.mjs` inside the container;
+- the **CodeQL** workflow (`security-and-quality` queries for JavaScript/TypeScript) on pushes, pull requests and a weekly schedule;
+- **Dependabot** updates for npm and GitHub Actions (weekly, grouped minor/patch updates).
+
+The `Release` workflow reuses the CI workflow before publishing multi-arch GHCR images and GitHub Releases. See [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Disclaimer
 

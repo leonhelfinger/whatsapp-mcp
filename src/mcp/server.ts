@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { OPEN_AUTH, type AuthContext } from '../api-keys.js';
+import { isDemoMode } from '../config.js';
 import { resolveAccountIdFromDb } from '../db/index.js';
 import { APP_VERSION } from '../version.js';
 import { MCP_SERVER_INSTRUCTIONS, type McpToolContext } from './formatters.js';
@@ -27,7 +28,10 @@ export interface CreateMcpServerOptions {
 }
 
 export function createWhatsAppMcpServer(options: CreateMcpServerOptions = {}): McpServer {
-  const auth = options.auth ?? OPEN_AUTH;
+  const baseAuth = options.auth ?? OPEN_AUTH;
+  const auth: AuthContext = isDemoMode()
+    ? { ...baseAuth, scopes: ['read'] }
+    : baseAuth;
   const ctx: McpToolContext = {
     authLabel: auth.label,
     authScopes: auth.scopes,

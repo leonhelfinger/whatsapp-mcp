@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { normalizePhoneNumber } from '../../db/index.js';
+import { isDemoMode } from '../../config.js';
 import { getEmbeddingStatus } from '../../embeddings.js';
 import {
   indexSemanticMemory,
@@ -60,7 +61,7 @@ export function registerSemanticTools(server: McpServer, ctx: McpToolContext): v
           chatJid,
           accountId,
           minScore: min_score ?? 0.08,
-          ensureIndex: auto_index !== false,
+          ensureIndex: auto_index !== false && !isDemoMode(),
         });
         return jsonToolResult({
           ...result,

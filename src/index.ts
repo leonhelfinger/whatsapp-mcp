@@ -1,4 +1,10 @@
-import { ensureDirectories, getBackfillLimit, isWhatsAppInitSkipped } from './config.js';
+import {
+  ensureDirectories,
+  getBackfillLimit,
+  isDemoMode,
+  isDemoSeedForced,
+  isWhatsAppInitSkipped,
+} from './config.js';
 import {
   cleanupAndRecoverRealPhoneNumbers,
   cleanupCorruptedChatNames,
@@ -14,23 +20,38 @@ import { initAutomationEngine } from './automations.js';
 import { initPushSubscriptions } from './push-subscriptions.js';
 import { startWebhookDispatcher, stopWebhookDispatcher } from './webhooks.js';
 import { initAllWhatsAppAccounts, shutdownAllWhatsAppAccounts } from './whatsapp/index.js';
+import { seedDemoDataAsync } from './demo-seed.js';
 
 import { logger } from './logger.js';
 async function main() {
   logger.info('[main] Starting WhatsApp MCP server...');
   ensureDirectories();
   getDatabase();
+  const demoMode = isDemoMode();
+  if (demoMode) {
+    try {
+      const seed = await seedDemoDataAsync({ force: isDemoSeedForced() });
+      logger.info(
+        { seed },
+        '[demo] Read-only showcase mode; WhatsApp sockets and background writers are disabled'
+      );
+    } catch (err) {
+      logger.error({ err }, '[demo] Failed to seed the demo workspace');
+    }
+  }
   startServer();
 
-  setImmediate(() => {
-    try {
-      cleanupCorruptedChatNames();
-      cleanupAndRecoverRealPhoneNumbers();
-      backfillTopProfiles(getBackfillLimit());
-    } catch (err) {
-      logger.warn({ err: err }, '[main] Startup cleanup/backfill warning:');
-    }
-  });
+  if (!demoMode) {
+    setImmediate(() => {
+      try {
+        cleanupCorruptedChatNames();
+        cleanupAndRecoverRealPhoneNumbers();
+        backfillTopProfiles(getBackfillLimit());
+      } catch (err) {
+        logger.warn({ err: err }, '[main] Startup cleanup/backfill warning:');
+      }
+    });
+  }
 
   if (!isWhatsAppInitSkipped()) {
     try {
@@ -39,15 +60,23 @@ async function main() {
       logger.error({ err: err }, '[main] Error initializing WhatsApp accounts:');
     }
   } else {
-    logger.info('[main] SKIP_WHATSAPP_INIT is set; skipping WhatsApp socket connections.');
+    logger.info(
+      demoMode
+        ? '[main] DEMO_MODE is on; skipping WhatsApp socket connections.'
+        : '[main] SKIP_WHATSAPP_INIT is set; skipping WhatsApp socket connections.'
+    );
   }
 
-  startHealthAlertMonitor();
-  startOutboxWorker();
+  if (!demoMode) {
+    startHealthAlertMonitor();
+    startOutboxWorker();
+  }
   initEventBridge();
-  initAutomationEngine();
+  if (!demoMode) {
+    initAutomationEngine();
+    startWebhookDispatcher();
+  }
   initPushSubscriptions();
-  startWebhookDispatcher();
 
   const shutdown = () => {
     logger.info('\n[main] Shutting down gracefully...');

@@ -25,5 +25,7 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:-}
       STATIC_SITE_DIR: ${STATIC_SITE_DIR:-}
       MCP_SESSION_TTL_MS: ${MCP_SESSION_TTL_MS:-1800000}
+      SKIP_WHATSAPP_INIT: ${SKIP_WHATSAPP_INIT:-false}
+      DEMO_MODE: ${DEMO_MODE:-false}
     volumes:
       - ./data:/data

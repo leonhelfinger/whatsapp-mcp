@@ -29,6 +29,9 @@
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
     "test": "node --import tsx --test tests/*.test.ts",
+    "test:coverage": "node --import tsx --experimental-test-coverage --test tests/*.test.ts",
+    "install:wizard": "node scripts/install.mjs",
+    "demo": "npm run build && node scripts/demo.mjs",
     "smoke": "node scripts/smoke.mjs",
     "db:backup": "node scripts/backup-db.mjs",
     "db:restore": "node scripts/restore-db.mjs"

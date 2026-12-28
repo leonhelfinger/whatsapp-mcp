@@ -17,6 +17,7 @@ import {
   getPublicUrl,
   getRateLimitRpm,
   getStaticSiteDir,
+  isDemoMode,
   isLocalPublicUrl,
   resolvePaths,
 } from './config.js';
@@ -81,6 +82,12 @@ function renderProfilesShell(publicDir: string): string {
   let versioned = html;
   if (jsVersion) versioned = versioned.replace('src="/profiles/app.js"', 'src="/profiles/app.js?v=' + jsVersion + '"');
   if (cssVersion) versioned = versioned.replace('href="/profiles/styles.css"', 'href="/profiles/styles.css?v=' + cssVersion + '"');
+  if (isDemoMode()) {
+    versioned = versioned.replace(
+      '</head>',
+      '<script>window.__DEMO_MODE__ = true;</script>\n</head>'
+    );
+  }
   return versioned;
 }
 
@@ -406,6 +413,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       }),
       active_sse_sessions: sseSessions.size,
       active_streamable_sessions: streamableSessions.size,
+      demo_mode: isDemoMode(),
       outbox: {
         pending: countOutbox('pending'),
         sending: countOutbox('sending'),
@@ -437,11 +445,24 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   }
 
   const crmAccess = createCrmAccessMiddleware(apiKey);
-  app.use('/api', crmAccess);
+  app.use('/api', (req, res, next) => {
+    if (isDemoMode()) {
+      const method = (req.method || 'GET').toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+        res.status(403).json({ error: 'Demo mode is read-only.' });
+        return;
+      }
+    }
+    crmAccess(req, res, next);
+  });
   app.use('/media', crmAccess);
 
   // Unauthenticated browser requests to /qr go back to the CRM Auth Wall.
   app.use('/qr', (req, res, next) => {
+    if (isDemoMode()) {
+      res.redirect(302, '/profiles');
+      return;
+    }
     if (!isCrmAuthRequired()) {
       next();
       return;

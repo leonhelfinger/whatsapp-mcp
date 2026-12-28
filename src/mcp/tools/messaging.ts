@@ -13,7 +13,7 @@ import {
   searchChats,
   searchMessages,
 } from '../../db/index.js';
-import { getPublicUrl } from '../../config.js';
+import { getPublicUrl, isDemoMode } from '../../config.js';
 import {
   getProfileByJid,
   markProfileRefreshedAfterReply,
@@ -97,7 +97,8 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
     async ({ limit, mark_as_read, account }) => {
       try {
         const acctId = ctx.resolveAcct(account);
-        const messages = getUnreadMessages(limit, mark_as_read, acctId);
+        const shouldMarkRead = mark_as_read && !isDemoMode();
+        const messages = getUnreadMessages(limit, shouldMarkRead, acctId);
         const reactionSummaries = getReactionSummaries(messages);
         const uniqueJids = Array.from(new Set(messages.map((m) => m.chat_jid)));
         const profilesMap: Record<string, unknown> = {};
@@ -115,7 +116,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
 
         return jsonToolResult({
           count: messages.length,
-          marked_as_read: mark_as_read,
+          marked_as_read: shouldMarkRead,
           contact_profiles: profilesMap,
           ai_action_hint:
             refreshNeeded.length > 0

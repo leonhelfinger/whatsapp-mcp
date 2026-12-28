@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { isDemoMode } from '../../config.js';
 import { findChat, getChatHistory, normalizePhoneNumber } from '../../db/index.js';
 import {
   CORE_PROFILE_LABELS,
@@ -31,7 +32,7 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
         const acctId = ctx.resolveAcct(account);
         const concreteAcct = acctId === 'all' ? undefined : acctId;
         let profile = resolveAndGetProfile(identifier, concreteAcct);
-        if (!profile) {
+        if (!profile && !isDemoMode()) {
           profile = rebuildContactProfile(identifier, {
             markNeedsAiRefresh: true,
             accountId: concreteAcct || 'default',
@@ -271,7 +272,7 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
         const acctId = ctx.resolveAcct(account);
         const concreteAcct = acctId === 'all' ? undefined : acctId;
         let profile = resolveAndGetProfile(identifier, concreteAcct);
-        if (!profile) {
+        if (!profile && !isDemoMode()) {
           profile = rebuildContactProfile(identifier, {
             markNeedsAiRefresh: true,
             accountId: concreteAcct || 'default',

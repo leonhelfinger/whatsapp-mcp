@@ -37,6 +37,10 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 - Semantic memory: `semantic_embeddings` table plus local embedding provider (`hash-ngram-v1`, 384-dim feature-hashed word/bigram/character n-gram vectors, offline and deterministic) and optional OpenAI-compatible provider (`EMBEDDINGS_PROVIDER=openai`, `EMBEDDINGS_BASE_URL`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_API_KEY`, `EMBEDDINGS_TIMEOUT_MS`).
 - MCP tools `semantic_search` (read; cosine similarity over indexed messages and saved conversation memories, kind/chat/account/min-score filters, auto-indexes up to 200 recent items) and `index_semantic_memory` (draft; backfill/refresh with text-hash skip, force option and remaining counts).
 - Semantic REST routes `GET /api/semantic/search`, `GET /api/semantic/status` (read) and `POST /api/semantic/index` (admin/browser), plus `docs/SEMANTIC_MEMORY.md` covering providers, indexing, thresholds, privacy and limitations.
+- Repository quality automation: Dependabot for npm and GitHub Actions (weekly, grouped minor/patch updates), CodeQL `security-and-quality` analysis for JavaScript/TypeScript on push/PR/weekly schedule, and a `test:coverage` script plus CI coverage job with a workflow summary and `coverage.txt` artifact.
+- CI Docker Compose smoke test: validates compose config, builds the image, starts the stack with `SKIP_WHATSAPP_INIT=true`, waits for `/health` and runs `scripts/smoke.mjs` inside the container; the image now includes `scripts/`. Compose passes `SKIP_WHATSAPP_INIT` and `DEMO_MODE` through.
+- One-command install wizard: `node scripts/install.mjs` (or `npm run install:wizard`) detects Docker Compose vs Node.js, creates `.env` with fresh scoped API keys and a `CRM_PASSWORD` (mode 600, `--force` backs up), prepares the data directory, starts the service, waits for health, runs the smoke test, and supports `--compose`, `--node`, `--no-start`, `--env-only`, `--dir`, `--port` and `--reinstall`. Documented in `docs/INSTALL.md`.
+- Read-only demo showcase: `npm run demo` builds and launches with `DEMO_MODE=true`, seeds a realistic workspace into `./data/demo` (24 messages across 5 chats, enriched profiles, memories, tasks, reminders, drafts, a scheduled outbox item, an example automation rule, semantic index, health snapshot; `DEMO_RESET=true` re-seeds). Demo mode skips WhatsApp sockets, workers and alert senders; restricts all MCP sessions to the read scope; returns 403 for REST mutations and first-run setup; disables QR, implicit unread marking, semantic auto-index and profile auto-build; injects a UI banner/read-only guard; and supports private demos via `CRM_PASSWORD`. Documented in `docs/DEMO_MODE.md`.
 
 ### Fixed
 
@@ -47,6 +51,7 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 ### Changed
 
 - MCP tool count is now 72 (35 + 6 draft + 4 outbox/scheduling + 4 reminder + 3 push-subscription + 6 webhook + 5 task + 1 analytics + 6 automation + 2 semantic tools); server instructions explain confirmation mode, drafts, scoped-key permission errors, push subscriptions, webhooks, tasks, analytics, automation rules and semantic memory.
+- CI now runs the Node 20/22 matrix, a Node 22 coverage job, and a Docker Compose smoke job; CodeQL and Dependabot are configured. Docker Compose and the release workflow automatically pick up the expanded CI checks.
 - `outbound_audit` gained an `auth_label` column (auto-migrated) and `drafted` audit status.
 
 ## [2.0.0] - 2026-12-28

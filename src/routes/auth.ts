@@ -1,5 +1,5 @@
 import express from 'express';
-import { getApiKey, getCrmSessionTtlMs } from '../config.js';
+import { getApiKey, getCrmSessionTtlMs, isDemoMode } from '../config.js';
 import {
   getCrmSessionSecret,
   isCrmAuthRequired,
@@ -50,6 +50,10 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
 
   app.get('/api/auth/session', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    if (isDemoMode() && !isCrmAuthRequired()) {
+      res.json({ auth_required: false, authenticated: true, demo_mode: true });
+      return;
+    }
     if (isCrmSetupRequired()) {
       res.json({ auth_required: false, authenticated: false, setup_required: true });
       return;
@@ -57,6 +61,7 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
     res.json({
       auth_required: true,
       authenticated: isCrmRequestAuthenticated(req, getApiKey()),
+      ...(isDemoMode() ? { demo_mode: true } : {}),
     });
   });
 
@@ -66,6 +71,13 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
     express.urlencoded({ extended: false, limit: '16kb' }),
     (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
+      if (isDemoMode()) {
+        res.status(403).json({
+          error:
+            'Demo mode is read-only. Set CRM_PASSWORD in the environment to enable browser login for a private demo.',
+        });
+        return;
+      }
       if (isCrmAuthRequired()) {
         res.status(409).json({ error: 'A workspace password is already configured. Sign in instead.' });
         return;
