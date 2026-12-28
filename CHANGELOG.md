@@ -6,6 +6,13 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-28
+
+Second tagged release: restart-safe deploys, scoped access and draft approvals,
+durable outbound scheduling, events/webhooks, tasks/analytics, automation rules,
+semantic memory, and developer tooling (install wizard, demo mode, CI quality
+gates).
+
 ### Added
 
 - `npm run db:backup` and `npm run db:restore` scripts: online SQLite backup with an integrity check and message count, a guarded restore (`--confirm`) that saves the current database as `.pre-restore-<timestamp>.db` first, and a CI restore drill in `tests/backup-restore.test.ts`.
