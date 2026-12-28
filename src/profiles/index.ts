@@ -18,6 +18,7 @@ export {
   upsertProfileSmartMerge,
   rebuildContactProfile,
   notifyNewMessageForProfiling,
+  markProfileRefreshedAfterReply,
   backfillTopProfiles,
   setProfileHidden,
   getProfileRecentMessages,
