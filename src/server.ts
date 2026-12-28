@@ -45,6 +45,7 @@ import { registerInsightRoutes } from './routes/insights.js';
 import { registerOutboundDraftRoutes } from './routes/outbound-drafts.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { registerAnalyticsRoutes } from './routes/analytics.js';
+import { registerSemanticRoutes } from './routes/semantic.js';
 import { APP_VERSION } from './version.js';
 import { getHealthDiagnostics } from './health.js';
 import { countOutbox } from './outbound-outbox.js';
@@ -498,6 +499,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   registerOutboxRoutes(app);
   registerTaskRoutes(app);
   registerAnalyticsRoutes(app);
+  registerSemanticRoutes(app);
 
   app.get('/', (req, res) => {
     if (req.headers['mcp-session-id']) {

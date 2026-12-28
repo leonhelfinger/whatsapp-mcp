@@ -340,6 +340,10 @@ MANDATORY WORKFLOW RULES:
 
 9. AUTOMATION RULES:
    - Admin keys can create event-driven rules with \`create_automation_rule\`: triggers \`message_received\` or \`message_sent\`; AND conditions \`text_contains\`, \`text_matches\`, \`chat_jid\`/\`chat_contains\`, \`sender_jid\`/\`sender_contains\`, \`is_group\`, \`has_media\`; actions \`set_workflow_task\`, \`pin_chat\`, \`mute_chat\`, \`snooze_chat\`, \`add_profile_tag\`, \`create_reminder\`.
-   - Rules never send WhatsApp messages and never run automatically on historical messages. Use \`test_automation_rule\` to dry-run, \`list_automation_runs\` to audit, and \`update_automation_rule\` to disable instead of deleting.`;
+   - Rules never send WhatsApp messages and never run automatically on historical messages. Use \`test_automation_rule\` to dry-run, \`list_automation_runs\` to audit, and \`update_automation_rule\` to disable instead of deleting.
+
+10. SEMANTIC MEMORY:
+   - \`semantic_search\` finds messages and saved conversation memories that sound like a natural-language query (for example "complaint about a late delivery") when exact keywords are unknown. Default embeddings are offline hashed n-gram vectors; an OpenAI-compatible endpoint can be configured by the operator. Use \`min_score\` to tune precision, \`kinds\` to search messages or memories only, and \`chat\`/\`account\` to scope results.
+   - Each search auto-indexes up to 200 recent unindexed items. If \`remaining_messages\`/\`remaining_memories\` are non-zero, call \`index_semantic_memory\` (draft scope) to backfill. Conversation summaries remain available via \`get_conversation_digest\`.`;
 
 export type ToolRegistrar = (server: McpServer, ctx: McpToolContext) => void;
