@@ -1,6 +1,8 @@
 # WhatsApp MCP
 
 [![CI](https://github.com/leonhelfinger/whatsapp-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/leonhelfinger/whatsapp-mcp/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/leonhelfinger/whatsapp-mcp?sort=semver)](https://github.com/leonhelfinger/whatsapp-mcp/releases/latest)
+[![GHCR container](https://img.shields.io/badge/GHCR-whatsapp--mcp-2496ED?logo=github)](https://github.com/leonhelfinger/whatsapp-mcp/pkgs/container/whatsapp-mcp)
 [![Node.js 20+](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)](package.json)
 [![MIT License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![M8ven Verified](https://m8ven.ai/badge/mcp/leonhelfinger-whatsapp-mcp-qdmez7?v=86f636b023a418c9ec3e77660cab6f1f&variant=verified)](https://m8ven.ai/mcp/leonhelfinger-whatsapp-mcp-qdmez7?s=readme)
@@ -43,6 +45,19 @@ An agent calls `get_writing_brief` before drafting. The tool returns style metri
 
 ## Quick start
 
+### Prebuilt container image
+
+Tagged releases publish multi-arch images (`linux/amd64`, `linux/arm64`) to
+GitHub Container Registry. Pin a release for production:
+
+```bash
+docker pull ghcr.io/leonhelfinger/whatsapp-mcp:2.0.0
+WHATSAPP_MCP_VERSION=2.0.0 docker compose up -d --no-build
+```
+
+See [Releases](https://github.com/leonhelfinger/whatsapp-mcp/releases) for the
+notes and digest. To build from source instead, use the command below.
+
 ### Docker Compose
 
 ```bash
@@ -74,6 +89,9 @@ For UI or API work without opening WhatsApp sockets:
 ```bash
 SKIP_WHATSAPP_INIT=true npm run dev
 ```
+
+See [`docs/RELEASING.md`](docs/RELEASING.md) for the release process and
+[`CHANGELOG.md`](CHANGELOG.md) for version history.
 
 <details>
 <summary>Linux host, systemd and Cloudflare Tunnel</summary>
