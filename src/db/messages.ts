@@ -299,6 +299,38 @@ export function getMessageById(
     .get(messageId, getPrimaryAccountId()) as MessageRow | undefined;
 }
 
+/** Read the messages directly before and after a target message in its chat. */
+export function getMessageContext(
+  messageId: string,
+  accountId?: string | null,
+  before: number = 5,
+  after: number = 5
+): { target: MessageRow; before: MessageRow[]; after: MessageRow[] } | null {
+  const target = getMessageById(messageId, accountId);
+  if (!target) return null;
+  const db = getDatabase();
+  const acct = target.account_id || 'default';
+  const older = db
+    .prepare(
+      `SELECT * FROM messages
+       WHERE account_id = ? AND chat_jid = ?
+         AND (timestamp < ? OR (timestamp = ? AND id < ?))
+       ORDER BY timestamp DESC, id DESC
+       LIMIT ?`
+    )
+    .all(acct, target.chat_jid, target.timestamp, target.timestamp, target.id, before) as MessageRow[];
+  const newer = db
+    .prepare(
+      `SELECT * FROM messages
+       WHERE account_id = ? AND chat_jid = ?
+         AND (timestamp > ? OR (timestamp = ? AND id > ?))
+       ORDER BY timestamp ASC, id ASC
+       LIMIT ?`
+    )
+    .all(acct, target.chat_jid, target.timestamp, target.timestamp, target.id, after) as MessageRow[];
+  return { target, before: older.reverse(), after: newer };
+}
+
 export function getChatHistory(
   identifier: string,
   limit: number = 20,
@@ -579,6 +611,8 @@ export interface MessageSearchFilters {
   from_me?: boolean;
   after?: string | number;
   before?: string | number;
+  unanswered?: boolean;
+  has_media?: boolean;
 }
 
 /** Accept an ISO date string, timestamp string or Unix ms value. */
@@ -684,6 +718,29 @@ export function searchMessages(
   if (filters.before !== undefined) {
     clauses.push('m.timestamp <= ?');
     params.push(parseSearchTimestamp(filters.before));
+  }
+  if (filters.unanswered) {
+    clauses.push('m.from_me = 0');
+    clauses.push(`NOT EXISTS (
+      SELECT 1 FROM messages reply
+      WHERE reply.account_id = m.account_id
+        AND reply.chat_jid = m.chat_jid
+        AND reply.from_me = 1
+        AND (reply.timestamp > m.timestamp OR (reply.timestamp = m.timestamp AND reply.id > m.id))
+    )`);
+  }
+  if (filters.has_media) {
+    const mediaColumns = [
+      'imageMessage',
+      'videoMessage',
+      'audioMessage',
+      'documentMessage',
+      'stickerMessage',
+      'documentWithCaptionMessage',
+    ];
+    clauses.push(
+      '(' + mediaColumns.map((column) => `m.raw_json LIKE '%"${column}"%'`).join(' OR ') + ')'
+    );
   }
 
   const filterSql = clauses.length > 0 ? ` AND ${clauses.join(' AND ')}` : '';

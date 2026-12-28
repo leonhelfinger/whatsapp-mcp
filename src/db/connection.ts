@@ -85,6 +85,19 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
       PRIMARY KEY (account_id, message_id)
     );
 
+    CREATE TABLE IF NOT EXISTS conversation_memories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id TEXT NOT NULL,
+      chat_jid TEXT NOT NULL,
+      note TEXT NOT NULL,
+      tags TEXT NOT NULL DEFAULT '[]',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_conversation_memories_chat
+      ON conversation_memories(account_id, chat_jid, updated_at DESC);
+
     CREATE TABLE IF NOT EXISTS chats (
       jid TEXT PRIMARY KEY,
       name TEXT,

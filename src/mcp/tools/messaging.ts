@@ -359,9 +359,17 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         .union([z.string(), z.number()])
         .optional()
         .describe('Only messages at or before this ISO date or Unix millisecond timestamp'),
+      unanswered: z
+        .boolean()
+        .optional()
+        .describe('Only incoming messages with no later outbound reply in the same chat'),
+      has_media: z
+        .boolean()
+        .optional()
+        .describe('Set true to only return messages that contain a media attachment'),
       account: ctx.accountParam,
     },
-    async ({ query, limit, chat, from_me, after, before, account }) => {
+    async ({ query, limit, chat, from_me, after, before, unanswered, has_media, account }) => {
       try {
         const acctId = ctx.resolveAcct(account);
         const effectiveLimit = Math.min(Math.max(1, limit || 30), 100);
@@ -370,6 +378,8 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           from_me,
           after,
           before,
+          unanswered,
+          has_media,
         });
         const reactionSummaries = getReactionSummaries(rows);
         return jsonToolResult({
@@ -379,6 +389,8 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
             from_me: from_me ?? null,
             after: after ?? null,
             before: before ?? null,
+            unanswered: unanswered ?? null,
+            has_media: has_media ?? null,
           },
           matches_count: rows.length,
           messages: rows.map((r) => formatMessageForMcp(r, r.chat_name, reactionSummaries)),

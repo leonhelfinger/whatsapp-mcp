@@ -26,6 +26,7 @@ export {
   buildFts5Query,
   parseSearchTimestamp,
   getMessageById,
+  getMessageContext,
   updateContactName,
   updateMessageText,
   type MessageSearchFilters,
