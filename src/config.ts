@@ -127,6 +127,38 @@ export function getBackfillLimit(): number {
   return Number.isFinite(n) && n > 0 ? n : 100;
 }
 
+/** WhatsApp numbers that receive operational alerts. Empty disables alert delivery. */
+export function getAlertWhatsAppTo(): string[] {
+  return (process.env.ALERT_WHATSAPP_TO || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+/** WhatsApp account used to send alerts. Empty means the first connected account. */
+export function getAlertWhatsAppAccount(): string | null {
+  const account = (process.env.ALERT_WHATSAPP_ACCOUNT || '').trim();
+  return account || null;
+}
+
+/** How often health warnings are evaluated for WhatsApp delivery. */
+export function getAlertCheckIntervalMs(): number {
+  const parsed = Number.parseInt(process.env.ALERT_CHECK_INTERVAL_MS || '', 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 60_000;
+  return Math.max(5_000, parsed);
+}
+
+/**
+ * Raise a warning when no inbound message has arrived for this many hours.
+ * Set to 0 to disable the check.
+ */
+export function getInboundSilenceAlertHours(): number {
+  const raw = process.env.INBOUND_SILENCE_ALERT_HOURS;
+  if (raw === undefined || raw.trim() === '') return 24;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 24;
+}
+
 export function isWhatsAppInitSkipped(): boolean {
   const val = (process.env.SKIP_WHATSAPP_INIT || '').trim().toLowerCase();
   return val === 'true' || val === '1';

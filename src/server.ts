@@ -10,6 +10,7 @@ import {
   getApiKey,
   getCorsOrigin,
   getHost,
+  getInboundSilenceAlertHours,
   getMcpSessionTtlMs,
   getPort,
   getPublicUrl,
@@ -36,6 +37,7 @@ import { registerProfileRoutes } from './routes/profiles.js';
 import { registerQrRoute } from './routes/qr.js';
 import { registerInsightRoutes } from './routes/insights.js';
 import { APP_VERSION } from './version.js';
+import { getHealthDiagnostics } from './health.js';
 import {
   downloadAndSaveMedia,
   getWhatsAppStatus,
@@ -292,18 +294,23 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
 
   // Public health endpoint (detailed telemetry only when unguarded or authorized)
   app.get(['/health', '/status'], (req, res) => {
+    const accounts = listWhatsAppAccountStatuses();
     if (!isAuthorizedRequest(req, apiKey)) {
       res.json({
         status: 'online',
         service: 'whatsapp-mcp',
         version: APP_VERSION,
         uptime_seconds: Math.floor(process.uptime()),
+        accounts_connected: accounts.filter((account) => account.connected).length,
+        accounts_total: accounts.length,
+        accounts_awaiting_qr: accounts.filter(
+          (account) => account.state === 'qr_ready' || Boolean(account.qrCode)
+        ).length,
       });
       return;
     }
 
     const waStatus = getWhatsAppStatus();
-    const accounts = listWhatsAppAccountStatuses();
     res.json({
       status: 'online',
       service: 'whatsapp-mcp',
@@ -334,6 +341,12 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
         phone_number: a.phoneNumber,
         has_pending_qr: Boolean(a.qrCode),
       })),
+      diagnostics: getHealthDiagnostics({
+        storageDir: paths.storageDir,
+        dbPath: paths.dbPath,
+        accounts,
+        inboundSilenceHours: getInboundSilenceAlertHours(),
+      }),
       active_sse_sessions: sseSessions.size,
       active_streamable_sessions: streamableSessions.size,
     });

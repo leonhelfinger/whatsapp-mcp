@@ -7,6 +7,7 @@ import {
 } from './db/index.js';
 import { backfillTopProfiles } from './profiles/index.js';
 import { startServer } from './server.js';
+import { startHealthAlertMonitor, stopHealthAlertMonitor } from './health-alerts.js';
 import { initAllWhatsAppAccounts, shutdownAllWhatsAppAccounts } from './whatsapp/index.js';
 
 import { logger } from './logger.js';
@@ -36,8 +37,11 @@ async function main() {
     logger.info('[main] SKIP_WHATSAPP_INIT is set; skipping WhatsApp socket connections.');
   }
 
+  startHealthAlertMonitor();
+
   const shutdown = () => {
     logger.info('\n[main] Shutting down gracefully...');
+    stopHealthAlertMonitor();
     shutdownAllWhatsAppAccounts();
     closeDatabase();
     process.exit(0);
