@@ -6,8 +6,15 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Webhook bearer-token authentication: optional `bearer_token` on `create_webhook` / `update_webhook`. Deliveries send `Authorization: Bearer <token>` in addition to the existing HMAC signature headers; the token is stored in SQLite, never logged or returned (`has_bearer_token` only), and redirects are not followed on authenticated deliveries.
+- Webhook `account_ids` allowlist: optional per-endpoint account filter enforced when events are queued and again before each delivery. Events from unlisted or missing accounts are never delivered; existing endpoints remain unfiltered. A DB migration adds `bearer_token` and `account_ids` to `webhook_endpoints`.
+- Message attribution: every `wait_for_messages` result and formatted message now includes `account_id`, and message webhook payloads carry `account_id` both at the envelope level and inside `data`.
+
 ### Fixed
 
+- `wait_for_messages` with `account="all"` no longer returns messages without an account id, so clients can distinguish numbers and keep private accounts (for example `silke`) separate.
 - CRM profile list performance (`GET /api/profiles`): replaced the full-message window-function scan with grouped per-chat aggregates plus an indexed latest-message lookup. On a copy of the production database (25.5k messages, 211 profiles) `listProfiles` runs in ~60 ms instead of the multi-second event-loop stall that could trip the watchdog when the CRM opened. Latest-message ties are now broken deterministically by `rowid` in both the list and single-profile paths.
 
 ## [2.1.0] - 2026-12-28

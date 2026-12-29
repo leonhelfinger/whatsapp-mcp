@@ -13,6 +13,8 @@ export interface WebhookEndpoint {
   url: string;
   description: string | null;
   secret: string;
+  bearer_token: string | null;
+  account_ids: string[] | null;
   events: string[];
   enabled: boolean;
   created_by: string | null;
@@ -22,9 +24,11 @@ export interface WebhookEndpoint {
   last_failure_at: number | null;
 }
 
-interface WebhookEndpointRow extends Omit<WebhookEndpoint, 'events' | 'enabled'> {
+interface WebhookEndpointRow
+  extends Omit<WebhookEndpoint, 'events' | 'enabled' | 'account_ids'> {
   events: string;
   enabled: number;
+  account_ids: string | null;
 }
 
 export type WebhookDeliveryStatus = 'pending' | 'delivering' | 'delivered' | 'failed';
@@ -129,6 +133,68 @@ function validateWebhookUrl(url: string): string {
   return trimmed;
 }
 
+function validateBearerToken(token: unknown): string | null {
+  if (token === undefined || token === null) return null;
+  if (typeof token !== 'string') {
+    throw new Error('bearer_token must be a string.');
+  }
+  const value = token.trim();
+  if (!value) return null;
+  if (value.length > 4096) {
+    throw new Error('bearer_token is too long (maximum 4096 characters).');
+  }
+  if (/[\r\n]/.test(value) || !/^[\x21-\x7E]+$/.test(value)) {
+    throw new Error('bearer_token must contain only visible ASCII characters and no whitespace.');
+  }
+  return value;
+}
+
+function validateAccountIds(accountIds: unknown): string[] | null {
+  if (accountIds === undefined || accountIds === null) return null;
+  if (!Array.isArray(accountIds)) {
+    throw new Error('account_ids must be an array of account ids.');
+  }
+  const output: string[] = [];
+  for (const raw of accountIds) {
+    if (typeof raw !== 'string') {
+      throw new Error('account_ids must contain only strings.');
+    }
+    const value = raw.trim();
+    if (!value) continue;
+    if (value.length > 128) {
+      throw new Error('An account id in account_ids is too long.');
+    }
+    if (!output.includes(value)) output.push(value);
+  }
+  return output.length > 0 ? output : null;
+}
+
+/**
+ * Whether an endpoint's account allowlist permits an event account. No filter
+ * means every account (including legacy events with no account_id); when a
+ * filter is set, missing/unknown/unlisted accounts are never delivered.
+ */
+export function webhookAllowsAccount(
+  endpoint: Pick<WebhookEndpoint, 'account_ids'>,
+  accountId: string | null | undefined
+): boolean {
+  const allowed = endpoint.account_ids;
+  if (!allowed || allowed.length === 0) return true;
+  if (!accountId || !accountId.trim()) return false;
+  return allowed.includes(accountId);
+}
+
+function webhookPayloadAccountId(payload: string): string | null {
+  try {
+    const parsed = JSON.parse(payload) as { account_id?: unknown };
+    return typeof parsed.account_id === 'string' && parsed.account_id.trim()
+      ? parsed.account_id
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function toEndpoint(row: WebhookEndpointRow): WebhookEndpoint {
   let events: string[] = ['*'];
   try {
@@ -137,7 +203,27 @@ function toEndpoint(row: WebhookEndpointRow): WebhookEndpoint {
   } catch {
     events = ['*'];
   }
-  return { ...row, events, enabled: Boolean(row.enabled) };
+  let accountIds: string[] | null = null;
+  if (row.account_ids) {
+    try {
+      const parsed = JSON.parse(row.account_ids);
+      if (Array.isArray(parsed)) {
+        const values = parsed
+          .map((value) => String(value).trim())
+          .filter(Boolean);
+        accountIds = values.length > 0 ? Array.from(new Set(values)) : null;
+      }
+    } catch {
+      accountIds = null;
+    }
+  }
+  return {
+    ...row,
+    events,
+    enabled: Boolean(row.enabled),
+    bearer_token: row.bearer_token || null,
+    account_ids: accountIds,
+  };
 }
 
 export interface CreateWebhookInput {
@@ -145,6 +231,8 @@ export interface CreateWebhookInput {
   events?: string[];
   description?: string | null;
   secret?: string | null;
+  bearerToken?: string | null;
+  accountIds?: string[] | null;
   createdBy?: string | null;
   now?: number;
 }
@@ -161,18 +249,22 @@ export function createWebhookEndpoint(input: CreateWebhookInput): WebhookEndpoin
   } else {
     secret = `whsec_${crypto.randomBytes(24).toString('hex')}`;
   }
+  const bearerToken = validateBearerToken(input.bearerToken);
+  const accountIds = validateAccountIds(input.accountIds);
   const id = `wh_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
   getDatabase()
     .prepare(
       `INSERT INTO webhook_endpoints
-        (id, url, description, secret, events, enabled, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`
+        (id, url, description, secret, bearer_token, account_ids, events, enabled, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
     )
     .run(
       id,
       url,
       input.description ?? null,
       secret,
+      bearerToken,
+      accountIds ? JSON.stringify(accountIds) : null,
       JSON.stringify(events),
       input.createdBy ?? null,
       now,
@@ -201,6 +293,8 @@ export interface UpdateWebhookInput {
   description?: string | null;
   enabled?: boolean;
   secret?: string | null;
+  bearerToken?: string | null;
+  accountIds?: string[] | null;
   now?: number;
 }
 
@@ -221,16 +315,27 @@ export function updateWebhookEndpoint(id: string, patch: UpdateWebhookInput): We
   const description =
     patch.description === undefined ? current.description : patch.description;
   const enabled = patch.enabled === undefined ? current.enabled : patch.enabled;
+  const bearerToken =
+    patch.bearerToken === undefined
+      ? current.bearer_token
+      : validateBearerToken(patch.bearerToken);
+  const accountIds =
+    patch.accountIds === undefined
+      ? current.account_ids
+      : validateAccountIds(patch.accountIds);
   getDatabase()
     .prepare(
       `UPDATE webhook_endpoints
-       SET url = ?, description = ?, secret = ?, events = ?, enabled = ?, updated_at = ?
+       SET url = ?, description = ?, secret = ?, bearer_token = ?, account_ids = ?,
+           events = ?, enabled = ?, updated_at = ?
        WHERE id = ?`
     )
     .run(
       url,
       description ?? null,
       secret,
+      bearerToken,
+      accountIds ? JSON.stringify(accountIds) : null,
       JSON.stringify(events),
       enabled ? 1 : 0,
       now,
@@ -258,10 +363,11 @@ export function summarizeWebhookEndpoint(
   endpoint: WebhookEndpoint,
   includeSecret: boolean = false
 ) {
-  const { secret, ...rest } = endpoint;
+  const { secret, bearer_token, ...rest } = endpoint;
   return {
     ...rest,
     has_secret: Boolean(secret),
+    has_bearer_token: Boolean(bearer_token),
     ...(includeSecret ? { secret } : {}),
   };
 }
@@ -280,7 +386,10 @@ export function enqueueWebhookDeliveries(
   const now = options.now ?? Date.now();
   const db = getDatabase();
   const endpoints = listWebhookEndpoints().filter(
-    (endpoint) => endpoint.enabled && eventMatchesFilter(event.type, endpoint.events)
+    (endpoint) =>
+      endpoint.enabled &&
+      eventMatchesFilter(event.type, endpoint.events) &&
+      webhookAllowsAccount(endpoint, event.account_id)
   );
   if (endpoints.length === 0) return [];
   const payload = JSON.stringify(event);
@@ -428,17 +537,22 @@ export async function deliverWebhookDelivery(
   const delivery = getWebhookDelivery(id)!;
   const endpoint = getWebhookEndpoint(delivery.endpoint_id);
   const attempts = delivery.attempts + 1;
+  const redact = (message: string): string => {
+    const token = endpoint?.bearer_token;
+    return token ? message.split(token).join('[redacted]') : message;
+  };
 
   const fail = (
     error: string,
     responseStatus: number | null
   ): WebhookAttemptResult => {
+    const safeError = redact(error);
     if (attempts >= delivery.max_attempts) {
       db.prepare(
         `UPDATE webhook_deliveries
          SET status = 'failed', attempts = ?, response_status = ?, last_error = ?, updated_at = ?
          WHERE id = ?`
-      ).run(attempts, responseStatus, error.slice(0, 1000), now, id);
+      ).run(attempts, responseStatus, safeError.slice(0, 1000), now, id);
       db.prepare('UPDATE webhook_endpoints SET last_failure_at = ? WHERE id = ?').run(
         now,
         delivery.endpoint_id
@@ -448,7 +562,7 @@ export async function deliverWebhookDelivery(
         outcome: 'failed',
         attempts,
         response_status: responseStatus,
-        error,
+        error: safeError,
       };
     }
     const nextAttemptAt = now + webhookBackoffMs(attempts);
@@ -457,7 +571,7 @@ export async function deliverWebhookDelivery(
        SET status = 'pending', attempts = ?, response_status = ?, last_error = ?,
            next_attempt_at = ?, updated_at = ?
        WHERE id = ?`
-    ).run(attempts, responseStatus, error.slice(0, 1000), nextAttemptAt, now, id);
+    ).run(attempts, responseStatus, safeError.slice(0, 1000), nextAttemptAt, now, id);
     db.prepare('UPDATE webhook_endpoints SET last_failure_at = ? WHERE id = ?').run(
       now,
       delivery.endpoint_id
@@ -467,7 +581,7 @@ export async function deliverWebhookDelivery(
       outcome: 'retried',
       attempts,
       response_status: responseStatus,
-      error,
+      error: safeError,
     };
   };
 
@@ -491,6 +605,25 @@ export async function deliverWebhookDelivery(
     };
   }
 
+  const payloadAccountId = webhookPayloadAccountId(delivery.payload);
+  if (!webhookAllowsAccount(endpoint, payloadAccountId)) {
+    const error = `Account filter excluded delivery (account ${
+      payloadAccountId ? `"${payloadAccountId}"` : 'unknown'
+    })`;
+    db.prepare(
+      `UPDATE webhook_deliveries
+       SET status = 'failed', attempts = ?, last_error = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(attempts, error.slice(0, 1000), now, id);
+    return {
+      delivery_id: id,
+      outcome: 'failed',
+      attempts,
+      response_status: null,
+      error,
+    };
+  }
+
   const timestamp = String(Math.floor(now / 1000));
   const headers: Record<string, string> = {
     'content-type': 'application/json',
@@ -501,12 +634,16 @@ export async function deliverWebhookDelivery(
     'x-webhook-signature': webhookSignatureHeader(endpoint.secret, timestamp, delivery.payload),
     'x-webhook-attempt': String(attempts),
   };
+  if (endpoint.bearer_token) {
+    headers.authorization = `Bearer ${endpoint.bearer_token}`;
+  }
 
   try {
     const response = await fetchImpl(endpoint.url, {
       method: 'POST',
       headers,
       body: delivery.payload,
+      redirect: endpoint.bearer_token ? 'error' : 'follow',
       signal: AbortSignal.timeout(getWebhookTimeoutMs()),
     });
     await response.arrayBuffer().catch(() => undefined);

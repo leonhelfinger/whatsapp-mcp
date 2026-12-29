@@ -352,6 +352,7 @@ describe('MCP tools: view_media and send_reaction', () => {
       .get('react-target-1') as ChatMessage;
     const formatted = formatMessageForMcp(target);
 
+    assert.equal(formatted.account_id, 'default');
     assert.equal(formatted.reactions?.length, 2);
     assert.deepEqual(
       formatted.reactions?.map((reaction) => reaction.emoji).sort(),

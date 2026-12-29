@@ -30,9 +30,21 @@ The response has this shape:
   "waited_ms": 1843,
   "cursor": "eyJ0IjoxNzk4NDQzMDAwMDAwLCJpIjoiQUJDRCJ9",
   "count": 1,
-  "messages": [{}]
+  "messages": [
+    {
+      "id": "ABCDEF123456",
+      "account_id": "default",
+      "chat_jid": "15551234567@s.whatsapp.net",
+      "text": "Are we still on for tomorrow?",
+      "from_me": false
+    }
+  ]
 }
 ```
+
+Every returned message includes `account_id`, including when `account` is
+`all`. This tells the client which number received it and lets the client
+filter out accounts it does not want (for example a private account).
 
 Always reuse `cursor` on the next call. A call without a cursor starts a fresh
 stream at the current time and will not return older messages.
