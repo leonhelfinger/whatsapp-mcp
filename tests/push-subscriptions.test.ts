@@ -16,6 +16,7 @@ import { emitAppEvent, initEventBridge } from '../src/events.js';
 import { createWhatsAppMcpServer } from '../src/mcp/server.js';
 import { initPushSubscriptions } from '../src/push-subscriptions.js';
 import { createServerApp } from '../src/server.js';
+import { logger } from '../src/logger.js';
 
 const JID = '15550004444@s.whatsapp.net';
 const OTHER_JID = '15550005555@s.whatsapp.net';
@@ -233,40 +234,93 @@ describe('MCP push subscriptions and webhook tools', () => {
       arguments: {
         url: 'https://example.test/hook',
         events: ['message.received', 'draft.sent'],
+        account_ids: ['default', 'old-indo'],
+        bearer_token: 'tool-bearer-secret-123',
         description: 'Example receiver',
       },
     });
     assert.notEqual(created.isError, true);
     const createdPayload = JSON.parse(textOf(created)) as {
       status: string;
-      webhook: { id: string; secret: string; has_secret: boolean; events: string[] };
+      webhook: {
+        id: string;
+        secret: string;
+        has_secret: boolean;
+        has_bearer_token: boolean;
+        account_ids: string[] | null;
+        events: string[];
+      };
       verification: { header: string };
     };
     assert.equal(createdPayload.status, 'created');
     assert.match(createdPayload.webhook.secret, /^whsec_/);
     assert.equal(createdPayload.webhook.has_secret, true);
+    assert.equal(createdPayload.webhook.has_bearer_token, true);
+    assert.deepEqual(createdPayload.webhook.account_ids, ['default', 'old-indo']);
     assert.deepEqual(createdPayload.webhook.events, ['message.received', 'draft.sent']);
     assert.equal(createdPayload.verification.header, 'X-Webhook-Signature');
+    assert.ok(!textOf(created).includes('tool-bearer-secret-123'));
 
     const listed = await client.callTool({ name: 'list_webhooks', arguments: {} });
     const listPayload = JSON.parse(textOf(listed)) as {
       count: number;
-      webhooks: Array<{ id: string; secret?: string; has_secret: boolean }>;
+      webhooks: Array<{
+        id: string;
+        secret?: string;
+        bearer_token?: string;
+        has_secret: boolean;
+        has_bearer_token: boolean;
+        account_ids: string[] | null;
+      }>;
     };
     assert.equal(listPayload.count, 1);
     assert.equal(listPayload.webhooks[0].secret, undefined);
+    assert.equal(listPayload.webhooks[0].bearer_token, undefined);
     assert.equal(listPayload.webhooks[0].has_secret, true);
+    assert.equal(listPayload.webhooks[0].has_bearer_token, true);
+    assert.deepEqual(listPayload.webhooks[0].account_ids, ['default', 'old-indo']);
+    assert.ok(!textOf(listed).includes('tool-bearer-secret-123'));
 
     const updated = await client.callTool({
       name: 'update_webhook',
-      arguments: { webhook_id: createdPayload.webhook.id, enabled: false, events: ['message.*'] },
+      arguments: {
+        webhook_id: createdPayload.webhook.id,
+        enabled: false,
+        events: ['message.*'],
+        account_ids: ['default'],
+        bearer_token: 'rotated-tool-token-456',
+      },
     });
     assert.notEqual(updated.isError, true);
     const updatedPayload = JSON.parse(textOf(updated)) as {
-      webhook: { enabled: boolean; events: string[] };
+      webhook: {
+        enabled: boolean;
+        events: string[];
+        has_bearer_token: boolean;
+        account_ids: string[] | null;
+      };
     };
     assert.equal(updatedPayload.webhook.enabled, false);
     assert.deepEqual(updatedPayload.webhook.events, ['message.*']);
+    assert.equal(updatedPayload.webhook.has_bearer_token, true);
+    assert.deepEqual(updatedPayload.webhook.account_ids, ['default']);
+    assert.ok(!textOf(updated).includes('rotated-tool-token-456'));
+
+    const cleared = await client.callTool({
+      name: 'update_webhook',
+      arguments: {
+        webhook_id: createdPayload.webhook.id,
+        account_ids: [],
+        bearer_token: null,
+      },
+    });
+    assert.notEqual(cleared.isError, true);
+    const clearedPayload = JSON.parse(textOf(cleared)) as {
+      webhook: { has_bearer_token: boolean; account_ids: string[] | null };
+    };
+    assert.equal(clearedPayload.webhook.has_bearer_token, false);
+    assert.equal(clearedPayload.webhook.account_ids, null);
+    assert.ok(!textOf(cleared).includes('rotated-tool-token-456'));
 
     const deliveries = await client.callTool({
       name: 'list_webhook_deliveries',
@@ -290,6 +344,59 @@ describe('MCP push subscriptions and webhook tools', () => {
     assert.equal(JSON.parse(textOf(deleted)).status, 'deleted');
     const afterDelete = await client.callTool({ name: 'list_webhooks', arguments: {} });
     assert.equal(JSON.parse(textOf(afterDelete)).count, 0);
+  });
+
+  it('never logs or returns the webhook bearer token through MCP tools', async () => {
+    const token = 'never-log-this-webhook-token-xyz';
+    const rotated = 'never-log-this-rotated-token-abc';
+    const captured: unknown[][] = [];
+    const methods = ['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as const;
+    const originals = new Map<string, (...args: unknown[]) => void>();
+    for (const method of methods) {
+      const original = (logger as unknown as Record<string, (...args: unknown[]) => void>)[method];
+      originals.set(method, original);
+      (logger as unknown as Record<string, (...args: unknown[]) => void>)[method] = (
+        ...args: unknown[]
+      ) => {
+        captured.push(args);
+      };
+    }
+    try {
+      const created = await client.callTool({
+        name: 'create_webhook',
+        arguments: {
+          url: 'https://example.test/log-check',
+          events: ['message.received'],
+          account_ids: ['default'],
+          bearer_token: token,
+        },
+      });
+      assert.notEqual(created.isError, true);
+      const createdPayload = JSON.parse(textOf(created)) as { webhook: { id: string } };
+
+      const listed = await client.callTool({ name: 'list_webhooks', arguments: {} });
+      const updated = await client.callTool({
+        name: 'update_webhook',
+        arguments: { webhook_id: createdPayload.webhook.id, bearer_token: rotated },
+      });
+      assert.notEqual(updated.isError, true);
+      const deleted = await client.callTool({
+        name: 'delete_webhook',
+        arguments: { webhook_id: createdPayload.webhook.id },
+      });
+      assert.notEqual(deleted.isError, true);
+
+      const combinedOutput = [created, listed, updated, deleted].map(textOf).join('\n');
+      assert.ok(!combinedOutput.includes(token));
+      assert.ok(!combinedOutput.includes(rotated));
+      const logged = JSON.stringify(captured);
+      assert.ok(!logged.includes(token));
+      assert.ok(!logged.includes(rotated));
+    } finally {
+      for (const [method, original] of originals) {
+        (logger as unknown as Record<string, (...args: unknown[]) => void>)[method] = original;
+      }
+    }
   });
 
   it('pushes events over a real Streamable HTTP MCP session', async () => {

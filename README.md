@@ -266,9 +266,9 @@ Start with these:
 | `subscribe_events` | Subscribe this MCP session to server-pushed events via `notifications/message` (default `message.received`; supports exact names, `message.*` wildcards, `*`, account and chat filters) |
 | `unsubscribe_events` | Stop server pushes for this MCP session |
 | `get_event_subscription` | Show the current subscription filters and available event types |
-| `create_webhook` | Register a signed HTTP webhook endpoint for selected events; returns the signing secret once |
-| `list_webhooks` | List webhook endpoints (secrets omitted), enabled state and last success/failure times |
-| `update_webhook` | Change a webhook's URL, event filters, description, enabled state or secret |
+| `create_webhook` | Register a signed HTTP webhook endpoint for selected events; optional `bearer_token` (`Authorization: Bearer`) and `account_ids` allowlist; returns the signing secret once, never the bearer token |
+| `list_webhooks` | List webhook endpoints (secrets and bearer tokens omitted; `has_secret` / `has_bearer_token` shown), account allowlist, enabled state and last success/failure times |
+| `update_webhook` | Change a webhook's URL, event filters, account allowlist, description, enabled state, secret or bearer token |
 | `delete_webhook` | Delete a webhook endpoint (pending deliveries are marked failed) |
 | `list_webhook_deliveries` | Inspect webhook delivery attempts, status codes, errors and next retry times |
 | `retry_webhook_delivery` | Retry a failed webhook delivery manually |
@@ -347,7 +347,9 @@ messages, or `account` to select an account.
 
 The response includes an opaque `cursor`. Pass it to the next call to pick up
 any messages that arrived between calls before starting the next wait. A new
-call without a cursor starts from the current time. Read the details in
+call without a cursor starts from the current time. Every returned message
+includes `account_id`, including with `account: "all"`, so mixed-account
+results can be attributed or filtered. Read the details in
 [`docs/WAITING.md`](docs/WAITING.md).
 
 ### Outbound safety
@@ -451,7 +453,7 @@ npm run typecheck && npm run build && npm test
 npm run test:coverage   # Node built-in coverage report (same suite)
 ```
 
-Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, thread tasks, analytics/health snapshots, automation rules, semantic embeddings/search, event bridge/webhook signing and retries, MCP push subscriptions (including Streamable HTTP), install-wizard env generation, demo-mode seeding/read-only guards, backups/restore and the uptime probe logic.
+Tests use Node's built-in test runner (`node --import tsx --test`) and cover parsing, SQLite/profile behaviour, FTS5 search, message migration, browser auth wall/session cookies and brute-force lockout, local QR SVG, media content blocks, outbound media, quoted replies, reactions, session expiry, rate limiting, HTTP hardening, scoped API keys, draft/confirm sending and edit signals, quiet hours, outbox retries/deferral, reminders, thread tasks, analytics/health snapshots, automation rules, semantic embeddings/search, event bridge/webhook signing, bearer tokens, account allowlists and retries, MCP push subscriptions (including Streamable HTTP), install-wizard env generation, demo-mode seeding/read-only guards, backups/restore and the uptime probe logic.
 
 CI runs the suite on **Node 20 and 22**, plus:
 

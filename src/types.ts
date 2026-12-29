@@ -69,6 +69,7 @@ export interface MessageReactionSummary {
 
 export interface FormattedMessage {
   id: string;
+  account_id: string;
   chat_jid: string;
   chat_name?: string | null;
   sender_jid: string;

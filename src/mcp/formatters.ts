@@ -263,6 +263,7 @@ export function formatMessageForMcp(
 
   const formatted: FormattedMessage = {
     id: m.id,
+    account_id: m.account_id || 'default',
     chat_jid: m.chat_jid,
     chat_name: chatName || null,
     sender_jid: m.sender_jid,

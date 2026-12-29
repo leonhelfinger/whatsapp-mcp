@@ -222,6 +222,8 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
       url TEXT NOT NULL,
       description TEXT,
       secret TEXT NOT NULL,
+      bearer_token TEXT,
+      account_ids TEXT,
       events TEXT NOT NULL DEFAULT '["*"]',
       enabled INTEGER NOT NULL DEFAULT 1,
       created_by TEXT,
@@ -405,6 +407,16 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
   ).map((c) => c.name);
   if (!auditCols.includes('auth_label')) {
     db.exec('ALTER TABLE outbound_audit ADD COLUMN auth_label TEXT');
+  }
+
+  const webhookCols = (
+    db.prepare('PRAGMA table_info(webhook_endpoints)').all() as Array<{ name: string }>
+  ).map((c) => c.name);
+  if (!webhookCols.includes('bearer_token')) {
+    db.exec('ALTER TABLE webhook_endpoints ADD COLUMN bearer_token TEXT');
+  }
+  if (!webhookCols.includes('account_ids')) {
+    db.exec('ALTER TABLE webhook_endpoints ADD COLUMN account_ids TEXT');
   }
 
   db.exec(`

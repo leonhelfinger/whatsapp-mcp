@@ -5,4 +5,17 @@ import { getLogLevel } from './config.js';
 export const logger = pino({
   level: getLogLevel(),
   name: 'whatsapp-mcp',
+  redact: {
+    paths: [
+      'bearer_token',
+      '*.bearer_token',
+      'authorization',
+      '*.authorization',
+      'headers.authorization',
+      '*.headers.authorization',
+      'api_key',
+      '*.api_key',
+    ],
+    censor: '[redacted]',
+  },
 });

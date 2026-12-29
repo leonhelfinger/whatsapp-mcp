@@ -19,7 +19,7 @@ const DELIVERY_STATUSES = ['pending', 'delivering', 'delivered', 'failed', 'all'
 export function registerWebhookTools(server: McpServer, ctx: McpToolContext): void {
   server.tool(
     'create_webhook',
-    'Registers an HTTP webhook endpoint for server events. Each matching event is POSTed as JSON with X-Webhook-Event, X-Webhook-Id, X-Webhook-Timestamp and X-Webhook-Signature (sha256=HMAC-SHA256 of "<timestamp>.<raw body>" with the endpoint secret). Returns the secret once; store it for verification.',
+    'Registers an HTTP webhook endpoint for server events. Each matching event is POSTed as JSON with X-Webhook-Event, X-Webhook-Id, X-Webhook-Timestamp and X-Webhook-Signature (sha256=HMAC-SHA256 of "<timestamp>.<raw body>" with the endpoint secret). Optionally adds Authorization: Bearer <bearer_token> and limits delivery to specific WhatsApp account ids. Returns the signing secret once; the bearer token is never returned or logged.',
     {
       url: z.string().describe('http(s) URL to POST events to'),
       events: z
@@ -28,19 +28,35 @@ export function registerWebhookTools(server: McpServer, ctx: McpToolContext): vo
         .describe(
           'Event names or wildcards like "message.*"; default ["*"] (all events). Available: message.received, message.sent, draft.created/updated/approved/sent/rejected/cancelled/failed, outbox.queued/sent/failed, reminder.due/satisfied, task.created/updated/completed/deleted, profile.updated, account.updated, automation.triggered'
         ),
+      account_ids: z
+        .array(z.string())
+        .nullable()
+        .optional()
+        .describe(
+          'Optional allowlist of WhatsApp account ids from list_whatsapp_accounts. When set, events for any other account (including events with no account_id) are never delivered. Omit, pass null or [] for all accounts.'
+        ),
       description: z.string().optional().describe('Optional human-readable description'),
       secret: z
         .string()
         .optional()
         .describe('Optional signing secret (at least 16 characters); generated when omitted'),
+      bearer_token: z
+        .string()
+        .nullable()
+        .optional()
+        .describe(
+          'Optional token sent as Authorization: Bearer <token> on every delivery, in addition to the HMAC signature. Never logged or returned. Pass null or an empty string on update to remove it.'
+        ),
     },
-    async ({ url, events, description, secret }) => {
+    async ({ url, events, account_ids, description, secret, bearer_token }) => {
       try {
         const endpoint = createWebhookEndpoint({
           url,
           events,
+          accountIds: account_ids ?? null,
           description: description ?? null,
           secret: secret ?? null,
+          bearerToken: bearer_token ?? null,
           createdBy: ctx.authLabel,
         });
         return jsonToolResult({
@@ -51,9 +67,12 @@ export function registerWebhookTools(server: McpServer, ctx: McpToolContext): vo
             format: 'sha256=<hex>',
             signed_payload: '<X-Webhook-Timestamp>.<raw request body>',
             algorithm: 'HMAC-SHA256',
+            ...(endpoint.bearer_token
+              ? { authorization: 'Bearer <configured bearer_token>' }
+              : {}),
           },
           note:
-            'Store the secret now: list_webhooks does not return it. Deliveries are retried with exponential backoff; inspect them with list_webhook_deliveries.',
+            'Store the secret now: list_webhooks does not return it or the bearer token (only has_secret / has_bearer_token). Deliveries are retried with exponential backoff; inspect them with list_webhook_deliveries.',
         });
       } catch (err) {
         return errorToolResult('Error creating webhook', err);
@@ -63,7 +82,7 @@ export function registerWebhookTools(server: McpServer, ctx: McpToolContext): vo
 
   server.tool(
     'list_webhooks',
-    'Lists configured webhook endpoints (secret omitted), their event filters, enabled state and last success/failure times.',
+    'Lists configured webhook endpoints (secret and bearer token omitted; has_secret and has_bearer_token indicate whether they are set), their event filters, account_ids allowlist, enabled state and last success/failure times.',
     {},
     async () => {
       try {
@@ -80,23 +99,48 @@ export function registerWebhookTools(server: McpServer, ctx: McpToolContext): vo
 
   server.tool(
     'update_webhook',
-    'Updates a webhook endpoint: URL, event filters, description, enabled state or signing secret.',
+    'Updates a webhook endpoint: URL, event filters, account allowlist, description, enabled state, signing secret or bearer token. The bearer token is never returned.',
     {
       webhook_id: z.string().describe('Webhook id from create_webhook/list_webhooks'),
       url: z.string().optional(),
       events: z.array(z.string()).optional(),
+      account_ids: z
+        .array(z.string())
+        .nullable()
+        .optional()
+        .describe(
+          'Replace the account allowlist (list_whatsapp_accounts ids). Pass null or [] to remove the filter and allow all accounts.'
+        ),
       description: z.string().optional(),
       enabled: z.boolean().optional(),
       secret: z.string().optional().describe('New signing secret (at least 16 characters)'),
+      bearer_token: z
+        .string()
+        .nullable()
+        .optional()
+        .describe(
+          'New bearer token for Authorization: Bearer <token>. Pass null or an empty string to remove it. Never logged or returned.'
+        ),
     },
-    async ({ webhook_id, url, events, description, enabled, secret }) => {
+    async ({
+      webhook_id,
+      url,
+      events,
+      account_ids,
+      description,
+      enabled,
+      secret,
+      bearer_token,
+    }) => {
       try {
         const endpoint = updateWebhookEndpoint(webhook_id, {
           ...(url !== undefined ? { url } : {}),
           ...(events !== undefined ? { events } : {}),
+          ...(account_ids !== undefined ? { accountIds: account_ids } : {}),
           ...(description !== undefined ? { description } : {}),
           ...(enabled !== undefined ? { enabled } : {}),
           ...(secret !== undefined ? { secret } : {}),
+          ...(bearer_token !== undefined ? { bearerToken: bearer_token } : {}),
         });
         return jsonToolResult({
           status: 'updated',

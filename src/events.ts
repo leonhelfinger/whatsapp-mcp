@@ -90,10 +90,15 @@ export function initEventBridge(): void {
 
   profileEvents.on('message', (payload: Record<string, unknown>) => {
     const fromMe = Boolean(payload.from_me);
+    const accountId =
+      typeof payload.account_id === 'string' && payload.account_id.trim()
+        ? payload.account_id
+        : null;
     emitAppEvent(fromMe ? 'message.sent' : 'message.received', {
-      account_id: typeof payload.account_id === 'string' ? payload.account_id : null,
+      account_id: accountId,
       chat_jid: typeof payload.chat_jid === 'string' ? payload.chat_jid : null,
       data: {
+        account_id: accountId,
         message_id: payload.id ?? null,
         sender_jid: payload.sender_jid ?? null,
         sender_name: payload.sender_name ?? null,
