@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-mcp",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "description": "Self-hosted multi-account WhatsApp MCP server with real-time contact intelligence CRM for AI agents",
   "license": "MIT",

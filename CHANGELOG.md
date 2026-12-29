@@ -6,11 +6,23 @@ All notable changes to WhatsApp MCP are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-29
+
+Third tagged release: webhook bearer-token auth and per-account delivery
+filters, message account attribution, CRM profile-list performance, dependency
+upgrades (Express 5, zod 4, TypeScript 7, pino 10, MCP SDK) and deployment docs.
+
 ### Added
 
 - Webhook bearer-token authentication: optional `bearer_token` on `create_webhook` / `update_webhook`. Deliveries send `Authorization: Bearer <token>` in addition to the existing HMAC signature headers; the token is stored in SQLite, never logged or returned (`has_bearer_token` only), and redirects are not followed on authenticated deliveries.
 - Webhook `account_ids` allowlist: optional per-endpoint account filter enforced when events are queued and again before each delivery. Events from unlisted or missing accounts are never delivered; existing endpoints remain unfiltered. A DB migration adds `bearer_token` and `account_ids` to `webhook_endpoints`.
 - Message attribution: every `wait_for_messages` result and formatted message now includes `account_id`, and message webhook payloads carry `account_id` both at the envelope level and inside `data`.
+
+### Changed
+
+- Upgraded dependencies: `@modelcontextprotocol/sdk` 1.32.3, `tsx` 4.23.16, `zod` 4.6.7, `express` 5.3.0 with `@types/express` 5.0.6, `typescript` 7.1.2 and `pino` 10.4.0. Refreshed CI GitHub Actions (`checkout@v7`, `setup-node@v7`, `upload-artifact@v7`, `codeql-action@v4`, Docker QEMU/Buildx/Login/Metadata/Build-Push actions and `github-script@v9`).
+- Dependabot now ignores incompatible major updates: `@types/node` (runtime floor Node 20), `link-preview-js` 6 (requires Node >=22 and conflicts with Baileys' peer range) and `better-sqlite3` 13 (requires Node >=22 and conflicts with Baileys' peer range).
+- Deployment docs: described a root-only systemd `EnvironmentFile` + drop-in for scoped API keys, CRM password, quiet hours and optional outbound confirmation.
 
 ### Fixed
 
